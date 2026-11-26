@@ -1,0 +1,9 @@
+data/
+*_cache/
+*_files/
+Rplots.pdf
+.Rhistory
+.RData
+.DS_Store
+*.log
+*.tex

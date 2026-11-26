@@ -1,0 +1,755 @@
+---
+title: "TDS10 -- Hackathon Report"
+subtitle: "Group C -- Hunger Games"
+author:
+- "\\normalsize\\textbf{Student 1} (leader): Palleschi Riccardo, 319401, riccardo.palleschi@studenti.luiss.it"
+- "\\normalsize\\textbf{Student 2}: Nasciuti Alice, 318631, alice.nasciuti@studenti.luiss.it"
+- "\\normalsize\\textbf{Student 3}: Raimondo Eleonora, 321521, e.raimondo@studenti.luiss.it"
+abstract: "We model 2020 annual electricity consumption for U.S. households using twelve predictors covering the home, local climate and household characteristics. Comparing linear, penalised, additive and tree-based methods on shared 10-fold cross-validation splits, we select a linear regression for the square root of consumption where heating and cooling degree days follow separate natural spline curves in each region and the effect of room count varies with climate. This model predicts as accurately as the best boosting model while remaining straightforward to interpret. Consumption is mainly associated with household size, dwelling size, refrigerators, housing type and region."
+date: "Last compiled on: `r invisible(Sys.setlocale('LC_TIME', 'C')); format(Sys.time(), '%d %B %Y')`"
+output:
+  pdf_document:
+    number_sections: true
+fontsize: 12pt
+geometry: margin=2.5cm
+header-includes:
+- \usepackage[T1]{fontenc}
+- \usepackage{lmodern}
+- \usepackage{lastpage}
+- \usepackage{fancyhdr}
+- \usepackage{titlesec}
+- \titlelabel{\thetitle.\quad}
+- \pagestyle{fancy}
+- \renewcommand{\headrulewidth}{0pt}
+- \fancyhf{}
+- \fancyfoot[C]{\thepage\ of \pageref{LastPage}}
+- \fancypagestyle{plain}{\renewcommand{\headrulewidth}{0pt}\fancyhf{}\fancyfoot[C]{\thepage\ of \pageref{LastPage}}}
+---
+
+```{r knitr-setup, include=FALSE}
+# cache.extra: cached chunks are recomputed whenever Group_C.R changes
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center",
+                      cache.extra = tools::md5sum("Group_C.R"))
+# All the analysis code lives in Group_C.R: each chunk below runs the block
+# of the script with the same name
+knitr::read_chunk("Group_C.R")
+library(knitr)
+# Tables: plain LaTeX tables that are never split across two pages
+report_table <- function(x, ...) {
+  kable(x, format = "latex", booktabs = FALSE, vline = "", linesep = "",
+        position = "!ht", ...)
+}
+# Numbers in the text: thousands separator, fixed number of decimals
+fmt <- function(x, digits = 0) {
+  format(round(x, digits), big.mark = ",", nsmall = max(digits, 0),
+         trim = TRUE)
+}
+```
+
+```{r setup, include=FALSE}
+```
+
+```{r load-data, include=FALSE}
+```
+
+```{r inspect-data, include=FALSE}
+```
+
+\thispagestyle{empty}
+\newpage
+
+# Introduction
+
+Residential buildings account for a substantial share of electricity demand.
+In this project we have two goals: to **predict** annual electricity
+consumption (`KWH`, measured in kilowatt-hours) for individual U.S. households,
+and to **understand** which features of the dwelling, the local climate and the
+household are linked to higher or lower usage.
+
+The dataset comes from the 2020 Residential Energy Consumption Survey (RECS),
+published by the U.S. Energy Information Administration (2023, Public Use
+Microdata, version 7). Each observation is one occupied housing unit, with
+`r fmt(nrow(train_raw))` households in the training set and
+`r fmt(nrow(test_raw))` in the test set. Twelve predictors are available, which
+fall naturally into three groups:
+
+- **Dwelling features**: floor area in square feet (`TOTSQFT_EN`), total rooms
+  (`TOTROOMS`), a 1--7 band for the number of windows (`WINDOWS`) and housing
+  type (`TYPEHUQ`);
+- **Climate and location**: annual heating and cooling degree days (`HDD65`,
+  `CDD65`) and U.S. census region (`REGIONC`);
+- **Household characteristics**: number of residents (`NHSLDMEM`), annual
+  income band midpoint (`MONEYPY`), education level (`EDUCATION`),
+  refrigerators in use (`NUMFRIG`) and typical winter thermostat setting
+  (`TEMPHOME`).
+
+Predictive accuracy is measured by the root mean squared error (RMSE) in kWh.
+All exploration, model selection and diagnostics are carried out strictly on
+the training set; the test set is touched only once at the end to produce our
+submission.
+
+# Data preprocessing
+
+The training table contains `r ncol(train_raw)` columns: a household ID, the
+twelve predictors and `KWH`. Both files are clean: there are **no missing
+values** anywhere (`r sum(is.na(train_raw)) + sum(is.na(test_raw))` in total),
+no duplicated IDs, and every categorical value present in the test set also
+appears in the training set. Before modelling, we make four preparation choices:
+
+1. **Encode categorical predictors as factors.** `TYPEHUQ` is recorded as
+   integers 1--5, but those codes stand for distinct dwelling types (mobile
+   home, detached house, attached home and apartments); treating them as a
+   number would force a single linear slope across unrelated categories.
+   `REGIONC` is stored as text. Converting both to factors gives each category
+   its own intercept shift relative to the largest baseline group (detached
+   house and South).
+2. **Recode the thermostat flag `-2`.** In `r fmt(sum(train_raw$TEMPHOME == -2))`
+   training households (`r fmt(100 * mean(train_raw$TEMPHOME == -2), 1)`%),
+   `TEMPHOME` equals `-2`, the RECS code for "no heating equipment or no
+   thermostat". Left unchanged, a regression would read `-2` as an extreme
+   sub-zero temperature. We create a 0/1 indicator `NO_HEAT_CTRL` for these
+   homes and replace `-2` with the median valid temperature computed on the
+   training set alone.
+3. **Keep ordered codes numeric.** `WINDOWS`, `EDUCATION`, `MONEYPY` and
+   `NHSLDMEM` represent ordered levels. We retain them as numeric predictors
+   after confirming in Section 4.3 that factor or spline encodings do not lower
+   cross-validated error.
+4. **Keep all observations.** Although `KWH` has very large values, they belong
+   to genuine households, and the test set comes from the same survey;
+   removing them hurts out-of-sample predictions (Section 4.2).
+
+We drop `ID` from the predictors (saving the test IDs for submission) and apply
+the exact same `prepare_data()` function to both sets so factor levels match.
+
+```{r prepare-data}
+```
+
+# Exploratory data analysis
+
+```{r eda-summary-table, include=FALSE}
+```
+
+```{r eda-response, include=FALSE}
+```
+
+Table 1 reports summary statistics for `KWH` and the numeric predictors after
+preprocessing. Table 2 summarises the frequency, mean consumption and mean
+degree days of each housing type and region.
+
+```{r summary-kable, echo=FALSE}
+# Small-valued variables (counts, codes) keep one decimal, the others none
+decimals <- ifelse(summary_table$Max < 100, 1, 0)
+shown_summary <- as.data.frame(lapply(summary_table[1:5], function(column)
+  mapply(fmt, column, decimals)))
+shown_summary$Corr <- fmt(summary_table$Corr, 2)
+rownames(shown_summary) <- rownames(summary_table)
+report_table(shown_summary, align = "r",
+      col.names = c("Mean", "SD", "Min", "Median", "Max", "Corr. with KWH"),
+      caption = "Summary statistics for KWH and numeric predictors (training
+                 set, after preprocessing)")
+```
+
+```{r frequency-kable, echo=FALSE}
+frequency_table <- rbind(type_table, region_table)
+shown_frequency <- data.frame(
+  Variable = rep(c("Housing type", "Region"),
+                 c(nrow(type_table), nrow(region_table))),
+  Category = rownames(frequency_table),
+  Homes    = fmt(frequency_table$Homes),
+  Share    = fmt(frequency_table$Share, 1),
+  Mean_KWH = fmt(frequency_table$Mean_KWH),
+  Mean_HDD = fmt(frequency_table$Mean_HDD),
+  Mean_CDD = fmt(frequency_table$Mean_CDD))
+report_table(shown_frequency, align = "llrrrrr", row.names = FALSE,
+      col.names = c("Variable", "Category", "Homes", "Share (%)", "Mean KWH",
+                    "Mean HDD65", "Mean CDD65"),
+      caption = "Frequency, mean KWH and mean degree days by housing type and
+                 region (training set)")
+```
+
+**Distribution of the response.** Annual consumption is strongly right-skewed:
+the median is `r fmt(median(train$KWH))` kWh while the mean is
+`r fmt(mean(train$KWH))` kWh, with a maximum of `r fmt(max(train$KWH))` kWh.
+Skewness drops from `r fmt(response_skewness["raw"], 2)` on the raw scale to
+`r fmt(response_skewness["sqrt"], 2)` after taking the square root, whereas a
+logarithmic transform swings the skewness negative
+(`r fmt(response_skewness["log"], 2)`) because a handful of households use very
+little electricity (as low as `r fmt(min(train$KWH))` kWh; Figure 1).
+
+\begin{minipage}{\textwidth}
+```{r fig-response, echo=FALSE, fig.width=9, fig.height=2.7, out.width="100%"}
+```
+\begin{center}\textbf{Figure 1.} Distribution of annual electricity consumption on the raw, square-root and log scales.\end{center}
+\end{minipage}
+
+**Dwelling type, region and household size.** Figure 2 highlights three clear
+patterns. Detached houses (`r fmt(type_table["Detached", "Share"])`% of the
+sample; `r fmt(type_table["Detached", "Mean_KWH"])` kWh) and
+mobile homes (`r fmt(type_table["Mobile", "Mean_KWH"])` kWh) average roughly
+twice the usage of apartments in buildings with five or more units
+(`r fmt(type_table["Apt 5+", "Mean_KWH"])` kWh), confirming that `TYPEHUQ` is
+categorical rather than numeric. Regionally, mean consumption is highest in the
+South (`r fmt(region_table["South", "Mean_KWH"])` kWh) and lowest in the
+Northeast (`r fmt(region_table["Northeast", "Mean_KWH"])` kWh). Electricity use
+also climbs with household size, rising sharply from one to four members and
+flattening slightly for larger households.
+
+\begin{minipage}{\textwidth}
+```{r fig-home-household, echo=FALSE, fig.width=9, fig.height=3.3, out.width="100%"}
+```
+\begin{center}\textbf{Figure 2.} Electricity consumption across housing types, regions and household sizes (outliers hidden).\end{center}
+\end{minipage}
+
+**Floor area and climate.** Larger homes generally use more electricity, though
+dispersion around the smooth trend is wide (Figure 3, left). More importantly,
+the relationship between degree days and consumption varies noticeably across
+regions (middle and right panels): cooling degree days are associated with
+rising usage in the Midwest and West, consumption in the South stays high across
+its entire climate range, and heating degree days follow different slopes in
+different regions. This suggests allowing climate effects to **vary by region**.
+
+\begin{minipage}{\textwidth}
+```{r fig-size-climate, echo=FALSE, fig.width=9, fig.height=2.9, out.width="100%"}
+```
+\begin{center}\textbf{Figure 3.} Consumption against floor area (with a lowess curve; axes capped at 8,000 square feet and 40,000 kWh) and against cooling and heating degree days by region.\end{center}
+\end{minipage}
+
+\begin{minipage}{\textwidth}
+```{r fig-correlation, echo=FALSE, fig.width=6, fig.height=4.6, out.width="54%"}
+```
+\begin{center}\textbf{Figure 4.} Pairwise correlations among the numeric predictors.\end{center}
+\end{minipage}
+
+**Correlations among predictors.** As shown in Figure 4, the three size
+indicators (`TOTSQFT_EN`, `TOTROOMS`, `WINDOWS`) are moderately correlated
+(`r fmt(min(predictor_cor[c("TOTSQFT_EN", "TOTROOMS", "WINDOWS"), c("TOTSQFT_EN", "TOTROOMS", "WINDOWS")]), 2)`--`r fmt(predictor_cor["TOTSQFT_EN", "TOTROOMS"], 2)`),
+and income correlates moderately with education
+(`r fmt(predictor_cor["MONEYPY", "EDUCATION"], 2)`). Heating and cooling degree
+days show a strong negative correlation
+(`r fmt(predictor_cor["HDD65", "CDD65"], 2)`), since warmer areas have fewer
+heating days.
+
+Taken together, the exploratory analysis points to four modelling priorities:
+test transformations of the right-skewed response (Section 4.2), enter housing
+type and region as factors, test nonlinear terms (especially region-specific
+climate curves), and retain every predictor, as their correlations are moderate.
+
+```{r eda-extra, include=FALSE}
+```
+
+# Model selection and diagnostics
+
+## Validation design
+
+We randomly divide the training data into an 80% **training part** and a 20%
+**validation part**. All model fitting, tuning and comparison happen on the
+training part via 10-fold cross-validation, always using the **same ten folds**.
+The validation part is kept completely aside until the end to check our chosen
+model on unseen data.
+
+```{r validation-design}
+```
+
+Sharing the exact same folds is essential here. Because a few very high-usage
+homes strongly affect squared error, the RMSE of a single model varies by
+several hundred kWh from one fold to another, which is larger than the gap between most
+competing models. Comparing models **fold by fold** cancels out this split
+variation and lets us quantify differences via their mean and standard error.
+
+## Response scale and outliers
+
+Using an additive linear model with all predictors, we compare three response
+scales from the course: raw `KWH`, `sqrt(KWH)` and `log(KWH)`. Each model is
+fitted on its transformed target, predictions are converted back to kWh, and
+CV RMSE is evaluated in kWh.
+
+Back-transforming requires a **bias correction**. Because squaring is convex,
+simply squaring a predicted square root under-predicts average kWh (the mean of
+squares exceeds the square of the mean). Adding the fitted model's mean squared
+residual restores the missing variance term; similarly, for `log(KWH)` we
+multiply `exp(prediction)` by the mean of exponentiated residuals:
+
+\newpage
+
+```{r helpers}
+```
+
+```{r cv-function, include=FALSE}
+```
+
+```{r baseline, include=FALSE}
+```
+
+```{r response-scale, include=FALSE}
+```
+
+```{r scale-diagnostics, include=FALSE}
+```
+
+```{r outliers, include=FALSE}
+```
+
+```{r scale-kable, echo=FALSE}
+report_table(scale_table, digits = 0,
+      col.names = c("Uncorrected", "Corrected", "Gain vs raw",
+                    "SE", "Folds better"),
+      format.args = list(big.mark = ","),
+      caption = "Additive linear model across three response scales: 10-fold CV
+                 RMSE in kWh")
+```
+
+As Table 3 shows, `sqrt(KWH)` cuts CV RMSE by
+`r fmt(-scale_table["Square root", "Gain"])` kWh and beats raw `KWH` in **every
+single fold** (SE `r fmt(scale_table["Square root", "SE_gain"])` kWh). Once
+corrected, `log(KWH)` achieves the same average reduction
+(`r fmt(-scale_table["Log", "Gain"])` kWh), yet its performance fluctuates
+widely (SE `r fmt(scale_table["Log", "SE_gain"])` kWh, improving on raw `KWH` in
+only `r scale_table["Log", "Folds_better"]` of 10 folds). This average gain is
+driven by a few extreme households: when the `r n_extreme` homes above
+`r fmt(extreme_kwh)` kWh are excluded from scoring (while still fitting on all
+rows), `log(KWH)` is `r fmt(scale_without_extremes["Log", "Gain"])` kWh
+**worse** than raw `KWH`, whereas `sqrt(KWH)` remains
+`r fmt(-scale_without_extremes["Square root", "Gain"])` kWh better in all ten
+folds. Without correction, `log(KWH)` performs worse than raw `KWH` even when
+all homes are scored. **We therefore use the square-root scale.** It also improves residual diagnostics: the
+Breusch--Pagan statistic drops from
+`r fmt(scale_diagnostics["Raw KWH", "BP_statistic"])` to
+`r fmt(scale_diagnostics["Square root", "BP_statistic"])` (both on
+`r bptest(lm_sqrt)$parameter` degrees of freedom), and residual skewness drops
+from
+`r fmt(scale_diagnostics["Raw KWH", "Residual_skewness"], 2)` to
+`r fmt(scale_diagnostics["Square root", "Residual_skewness"], 2)`, though some
+heteroskedasticity and a heavy upper tail remain (Figure 5).
+
+\begin{minipage}{\textwidth}
+```{r fig-scale-diagnostics, echo=FALSE, fig.width=9, fig.height=2.8, out.width="100%"}
+```
+\begin{center}\textbf{Figure 5.} Residual diagnostics for the additive linear model on the raw and square-root scales.\end{center}
+\end{minipage}
+
+**Outliers.** To check whether extreme observations harm the fit, we remove
+high-consumption or high-residual rows strictly inside each CV training fold
+(recomputing every filter on the training fold alone) while still evaluating on
+the complete held-out fold. No trimming rule improves accuracy: relative to
+`r fmt(outlier_table["Keep all rows", "CV_RMSE"])` kWh with all rows, CV RMSE
+rises to `r fmt(outlier_table["Drop |studentized residual| > 3", "CV_RMSE"])`
+kWh when dropping the
+`r outlier_table["Drop |studentized residual| > 3", "Rows_dropped"]` rows with
+$|\text{studentized residual}| > 3$ on the square-root scale (a difference of
+`r fmt(outlier_table["Drop |studentized residual| > 3", "Difference"])` kWh, SE
+`r fmt(outlier_table["Drop |studentized residual| > 3", "SE"])`), to
+`r fmt(outlier_table["Drop KWH > 40,000", "CV_RMSE"])` kWh when dropping the
+`r outlier_table["Drop KWH > 40,000", "Rows_dropped"]` homes above 40,000 kWh,
+and to `r fmt(outlier_table["Drop IQR-rule outliers", "CV_RMSE"])` kWh under
+the IQR rule (`r outlier_table["Drop IQR-rule outliers", "Rows_dropped"]` rows). These
+extreme observations are real high-usage households, and the test set comes
+from the same survey; hiding them during fitting makes the model under-predict
+such homes. **We keep every row.**
+
+## Linear models
+
+```{r variable-forms, include=FALSE}
+```
+
+```{r climate-by-region, include=FALSE}
+```
+
+In the baseline linear regression on raw `KWH`, every predictor coefficient is
+significant at the 1% level except `WINDOWS` (p-value
+`r fmt(summary(lm_raw)$coefficients["WINDOWS", 4], 2)`), and the largest VIF is
+`r fmt(max(comparable_vif), 1)` (\texttt{`r names(which.max(comparable_vif))`}),
+confirming that collinearity is not severe.
+
+**Functional forms.** Switching to the square-root scale, we test changing one
+term at a time: coding ordered variables as factors or splines, capping
+`NUMFRIG` at 4, and using logarithmic, quadratic or spline forms for floor area
+and other continuous terms. Nearly all changes move CV RMSE by less than 10 kWh.
+Capping `NUMFRIG` and taking `log(TOTSQFT_EN)` make predictions noticeably
+worse (by `r fmt(form_table["NUMFRIG capped at 4", "Difference"])` and
+`r fmt(form_table["log(TOTSQFT_EN)", "Difference"])` kWh). Only natural splines
+for heating and cooling degree days bring a substantial reduction
+(`r fmt(form_table["Degree days as splines", "Difference"])` kWh). We therefore
+keep ordered codes numeric and focus nonlinear modelling on climate.
+
+**Climate interacted with region.** Following Figure 3, we allow both degree-day
+variables to interact with `REGIONC` with increasing flexibility (Table 4).
+
+```{r climate-kable, echo=FALSE}
+report_table(climate_table, digits = 0, format.args = list(big.mark = ","),
+      col.names = c("CV RMSE", "Difference vs linear", "SE"),
+      caption = "Adding region-specific degree-day terms to the square-root
+                 linear model: 10-fold CV RMSE in kWh")
+```
+
+Straight lines per region barely improve on the additive model, showing that
+**curved** regional effects are needed. Natural cubic splines with 3 degrees of
+freedom achieve the lowest error, while 4 degrees of freedom add no gain. A
+nested F test strongly supports adding these region-specific curves (p-value
+below 0.001).
+
+**Dwelling size interacted with climate.** A larger home has more space to heat
+and cool, so the effect of dwelling size should depend on climate. On top of
+the regional curves, we test interacting each size measure with both degree-day
+variables (two coefficients each). Rooms by degree days lowers CV RMSE by
+`r fmt(-size_table["Rooms by degree days", "Difference"])` kWh (SE
+`r fmt(size_table["Rooms by degree days", "SE"])`, improving in
+`r size_table["Rooms by degree days", "Folds_better"]` of 10 folds), floor area
+by degree days by
+`r fmt(-size_table["Floor area by degree days", "Difference"])` kWh (SE
+`r fmt(size_table["Floor area by degree days", "SE"])`), and windows by degree
+days by `r fmt(-size_table["Windows by degree days", "Difference"])` kWh. Rooms
+and floor area cannot be distinguished (paired difference
+`r fmt(abs(mean(rooms_vs_floor_area)))` kWh, SE
+`r fmt(sd(rooms_vs_floor_area) / sqrt(K))`). We keep **rooms by degree days**:
+its gain is steadier across folds, and the extra gain of floor area comes from
+the largest consumers. Scored without the `r n_extreme` homes above
+`r fmt(extreme_kwh)` kWh, the two gain the same
+(`r fmt(-size_without_extremes["Rooms by degree days", "Gain"])` and
+`r fmt(-size_without_extremes["Floor area by degree days", "Gain"])` kWh). A
+nested F test supports both added terms (p-value below 0.001).
+
+Finally, we test five further interactions on top of this specification (floor
+area curve by housing type, housing type by region, income by degree days,
+household size by housing type, and refrigerators by region). None moves CV
+RMSE by more than `r ceiling(max(abs(interaction_table$Difference)))` kWh,
+though two reduce error by more than one standard error: income by degree days
+(`r fmt(-interaction_table["Income by degree days", "Difference"])` kWh, SE
+`r fmt(interaction_table["Income by degree days", "SE"], 1)`,
+`r interaction_table["Income by degree days", "Extra_terms"]` coefficients) and
+housing type by region
+(`r fmt(-interaction_table["Housing type by region", "Difference"])` kWh, SE
+`r fmt(interaction_table["Housing type by region", "SE"], 1)`,
+`r interaction_table["Housing type by region", "Extra_terms"]` coefficients).
+Gains this small (under 0.1% of RMSE) do not justify letting two more effects
+vary with climate or region, so we leave them out (Section 4.6).
+
+## Subset selection and regularisation
+
+```{r stepwise, include=FALSE, cache=TRUE}
+```
+
+```{r regularisation, include=FALSE, cache=TRUE}
+```
+
+**Stepwise selection.** Both forward and backward selection (repeated from
+scratch inside every CV fold so selection never uses held-out rows) agree
+that CV RMSE keeps falling until all `r p` terms are included. On the training
+part, the first five predictors to enter are
+`r paste(forward_order[1:5], collapse = ", ")`, and `r forward_order[p]` enters
+last. No variable is dropped.
+
+**Ridge, lasso and elastic net.** On the main effects, cross-validation picks a
+penalty close to zero and matches ordinary least squares
+(`r fmt(mean(cv_results[["Lasso, main effects"]]))` kWh), because the sample is
+large relative to the number of predictors. Expanding to all two-way
+interactions (`r ncol(x_inter)` columns), lasso keeps `r lasso_inter$nonzero`
+terms and achieves `r fmt(mean(cv_results[["Lasso, all interactions"]]))` kWh.
+While better than the plain linear model, it does not beat our targeted
+climate interactions and is far less transparent.
+
+## Non-linear and tree-based models
+
+```{r gam, include=FALSE, cache=TRUE}
+```
+
+```{r tree-data, include=FALSE}
+```
+
+```{r tree, include=FALSE, cache=TRUE}
+```
+
+```{r random-forest, include=FALSE, cache=TRUE}
+```
+
+```{r boosting, include=FALSE, cache=TRUE}
+```
+
+- **GAM.** Fitting smoothing splines to seven numeric predictors (the other
+  terms enter linearly) yields
+  `r fmt(mean(cv_results[["GAM, additive"]]))` kWh: curvature helps over the
+  linear model, but a purely additive GAM cannot capture climate curves that
+  differ by region.
+- **Regression tree.** Pruning by CV selects `r best_tree_size` leaves with an
+  RMSE of `r fmt(min(tree_table$CV_RMSE))` kWh, which is much less accurate than
+  the other methods and too deep to read as simple rules.
+- **Random forest.** Out-of-bag error selects `r best_mtry` predictors per
+  split (bagging with all 13, the twelve predictors plus `NO_HEAT_CTRL`, is
+  `r fmt(forest_table$OOB_RMSE[forest_table$mtry == 13] - min(forest_table$OOB_RMSE))`
+  kWh worse), reaching a CV RMSE of `r fmt(mean(cv_results[["Random forest"]]))`
+  kWh.
+- **Boosting.** With shrinkage 0.05, CV selects
+  `r boosting_table$Best_trees[boosting_table$Depth == best_depth]` trees of
+  depth `r best_depth`, giving `r fmt(min(boosting_table$CV_RMSE))` kWh, the
+  lowest cross-validated error among the non-linear models.
+
+## Comparison and choice
+
+```{r comparison, include=FALSE}
+```
+
+Table 5 summarises the 10-fold CV errors of our main models on the shared folds.
+
+```{r comparison-kable, echo=FALSE}
+shown_models <- c("Mean of KWH", "Linear, raw KWH", "Linear, sqrt KWH",
+                  "Forward stepwise",
+                  "Lasso, all interactions", "GAM, additive",
+                  "Linear + climate curves by region", chosen_name,
+                  "Pruned regression tree",
+                  "Random forest", "Boosting, depth 1", "Boosting, depth 2",
+                  "Boosting, depth 4")
+report_table(comparison[shown_models, ], digits = 0,
+      format.args = list(big.mark = ","),
+      col.names = c("CV RMSE", "SE", "Diff. vs chosen", "SE of diff."),
+      caption = "10-fold CV RMSE in kWh on shared folds. Differences are paired
+                 fold by fold against the chosen model")
+```
+
+\begin{minipage}{\textwidth}
+Rather than picking purely by raw RMSE, we follow a parsimony rule: \textbf{keep
+the simpler, interpretable model unless a more complex alternative lowers CV
+RMSE by more than one standard error of the paired fold-by-fold difference and
+by enough to justify the added complexity.}
+\end{minipage}
+
+- Region-specific climate curves beat the plain square-root linear model by
+  `r fmt(-climate_table["Splines df 3 by region", "Difference"])` kWh (SE
+  `r fmt(climate_table["Splines df 3 by region", "SE"])`), and rooms by degree
+  days saves another `r fmt(-size_table["Rooms by degree days", "Difference"])`
+  kWh (SE `r fmt(size_table["Rooms by degree days", "SE"])`) for two
+  coefficients. Both additions clearly pass the rule.
+- Income by degree days and housing type by region (Section 4.3) meet the first
+  condition but not the second, reducing CV RMSE by only
+  `r fmt(-interaction_table["Income by degree days", "Difference"])` and
+  `r fmt(-interaction_table["Housing type by region", "Difference"])` kWh.
+- The best boosting model trails the chosen model by
+  `r fmt(min(comparison[grep("Boosting", rownames(comparison)), "Difference"]))`
+  kWh (paired SE
+  `r fmt(comparison[rownames(comparison)[grep("Boosting", rownames(comparison))][which.min(comparison[grep("Boosting", rownames(comparison)), "Difference"])], "SE_diff"])`
+  kWh), a gap of about one standard error.
+  `r if (all(comparison[shown_models, "Difference"] >= 0)) "No model in Table 5 has a lower CV RMSE than the chosen one." else paste("Models in Table 5 beating the chosen one by more than one standard error:", paste(better_than_chosen, collapse = ", "))`
+
+We therefore select the **linear model with climate curves by region and rooms
+by degree days**. It predicts at least as well as boosting while remaining an
+ordinary linear regression whose individual effects can be read directly,
+whereas boosting offers only variable-importance rankings and average
+partial-dependence curves.
+
+```{r validation-check, include=FALSE, cache=TRUE}
+```
+
+```{r diagnostics, include=FALSE}
+```
+
+```{r validation-kable, echo=FALSE}
+report_table(validation_table, digits = 0, format.args = list(big.mark = ","),
+      col.names = c("CV RMSE (training part)", "RMSE on validation part"),
+      caption = "Final check on the untouched 20% validation set")
+```
+
+**Validation and diagnostics.** On the untouched validation part (Table 6),
+the chosen model achieves the lowest error, ahead of both the regional-curves
+model and boosting, and all three clearly outperform the plain linear model. Every
+model records a lower RMSE on the validation split than in CV, including the
+constant mean, because the 20% split happens to contain fewer extreme consumers
+(`r extreme_counts["Validation_part"]` homes above `r fmt(extreme_kwh)` kWh,
+against `r extreme_counts["Training_part"]` in the training part). The relative
+comparison is what counts: its ranking agrees with cross-validation, although
+the gaps between the top three models are small.
+On this held-out set, our model explains `r fmt(100 * valid_r2)`% of the
+variance of `KWH`.
+
+Training residuals show little remaining curvature (Figure 6, left), though the
+upper tail stays heavier than normal, so the very highest users are
+under-predicted (middle and right panels). Some heteroskedasticity remains
+(Breusch--Pagan statistic `r fmt(chosen_diagnostics["BP_statistic"])` on
+`r chosen_diagnostics["BP_df"]` degrees of freedom),
+residual skewness is `r fmt(chosen_diagnostics["Residual_skewness"], 2)`, and
+`r fmt(100 * chosen_diagnostics["Share_above_3"], 1)`% of studentized residuals
+exceed 3 in absolute value. The largest Cook's distance is
+`r fmt(chosen_diagnostics["Max_cooks"], 2)`, so no single household drives the fit.
+
+Mean validation errors by region lie between
+`r fmt(min(error_by_region$Mean_error))` and
+`r fmt(max(error_by_region$Mean_error))` kWh, showing no systematic regional
+bias. By housing type, however, a small bias appears: across out-of-fold
+predictions on the full training part, apartments in buildings with five or
+more units are over-predicted by
+`r fmt(-bias_by_type["Apt 5+", "Mean_error"], -1)` kWh on average (SE
+`r fmt(bias_by_type["Apt 5+", "SE"])`), while the under-prediction of detached
+houses (`r fmt(bias_by_type["Detached", "Mean_error"], -1)` kWh, SE
+`r fmt(bias_by_type["Detached", "SE"])`) is not distinguishable from zero. This
+stems from the back-transform, which adds the same variance correction
+(`r fmt(mean(resid(fit_chosen)^2))` kWh) to every home even though the mean
+squared residual is
+`r fmt(bias_by_type["Apt 5+", "Mean_sq_resid"])` for large-building apartments
+and `r fmt(bias_by_type["Detached", "Mean_sq_resid"])` for detached houses.
+Using a separate correction per housing type changes CV RMSE by only
+`r fmt(abs(mean(type_correction_gain)), 1)` kWh, so we retain the single
+correction.
+
+\begin{minipage}{\textwidth}
+```{r fig-diagnostics, echo=FALSE, fig.width=9, fig.height=2.8, out.width="100%"}
+```
+\begin{center}\textbf{Figure 6.} Diagnostics for the chosen model: residuals on the training part (left, middle) and predicted vs observed values on the validation part (right).\end{center}
+\end{minipage}
+
+# Final model and prediction
+
+Our final model is a linear regression for `sqrt(KWH)` in which ten terms enter
+linearly, `HDD65` and `CDD65` enter as natural cubic splines with 3 degrees of
+freedom interacted with `REGIONC`, and `TOTROOMS` interacts with both
+degree-day variables (`r length(coef(fit_chosen))` coefficients in total). We
+refit it on all `r fmt(nrow(train))` training households and convert test-set
+predictions back to kWh using the residual-variance correction.
+
+```{r final-model}
+```
+
+```{r write-submission, include=FALSE}
+```
+
+```{r final-summary, include=FALSE}
+```
+
+```{r effects, include=FALSE}
+```
+
+After checking the predictions against `sample_submission.csv`, the script
+writes `submission.csv` with `r fmt(nrow(submission))` positive predictions
+from `r fmt(min(submission$KWH))` to `r fmt(max(submission$KWH))` kWh. On the
+full training set, the model has an $R^2$ of
+`r fmt(summary(final_model)$r.squared, 2)` on the square-root scale.
+
+```{r coefficient-kable, echo=FALSE}
+# Units chosen so that every estimate has a readable size
+display_unit <- c(TOTSQFT_EN = 1000, MONEYPY = 10000,
+                  "TOTROOMS:CDD65" = 1000, "TOTROOMS:HDD65" = 1000)
+unit_of <- setNames(rep(1, nrow(coefficient_table)),
+                    rownames(coefficient_table))
+unit_of[names(display_unit)] <- display_unit
+shown_coefficients <- data.frame(
+  Term = c("Floor area (per 1,000 sq ft)", "Rooms (at zero degree days)",
+           "Windows (band)", "Household members", "Refrigerators",
+           "Thermostat (F)", "Income (per $10,000)", "Education (level)",
+           "Mobile home", "Attached house", "Apartment, 2-4 units",
+           "Apartment, 5+ units", "No heating or no thermostat",
+           "Rooms x CDD65 (per 1,000)", "Rooms x HDD65 (per 1,000)"),
+  Estimate = fmt(coefficient_table$Estimate * unit_of, 2),
+  SE = fmt(coefficient_table$SE * unit_of, 2),
+  Bootstrap_SE = fmt(coefficient_table$Bootstrap_SE * unit_of, 2),
+  P_value = ifelse(coefficient_table$P_value < 0.001, "< 0.001",
+                   fmt(coefficient_table$P_value, 3)))
+report_table(shown_coefficients, align = "lrrrr", row.names = FALSE,
+      col.names = c("Term", "Estimate", "SE", "Bootstrap SE", "p-value"),
+      caption = "Final model coefficients outside the regional climate curves
+                 (square-root scale; housing types relative to detached)")
+```
+
+**Coefficients.** In Table 7, every coefficient is significant at the 1% level
+except `WINDOWS`, `NO_HEAT_CTRL` and the `TOTROOMS` main effect (p-values
+between
+`r fmt(min(coefficient_table[c("WINDOWS", "NO_HEAT_CTRL", "TOTROOMS"), "P_value"]), 3)`
+and
+`r fmt(max(coefficient_table[c("WINDOWS", "NO_HEAT_CTRL", "TOTROOMS"), "P_value"]), 3)`).
+Because residual variance is not constant, we also compute bootstrap standard
+errors (`r n_bootstrap` household resamples): they range from
+`r fmt(min(coefficient_table$Bootstrap_SE / coefficient_table$SE), 2)` to
+`r fmt(max(coefficient_table$Bootstrap_SE / coefficient_table$SE), 2)` times
+the classical standard errors and leave these conclusions unchanged. The
+`TOTROOMS` main effect is negative because it represents the effect of an
+additional room when both degree-day variables are zero; evaluated at the
+observed degree days in our sample, the room-count effect is positive for
+`r fmt(100 * (1 - share_negative_rooms_slope))`% of homes and slightly negative
+only in parts of the West with very few cooling degree days.
+
+**Interpreting the effects in kWh.** Because coefficients on the square-root
+scale do not translate into constant kWh slopes, we evaluate concrete
+one-at-a-time changes around a reference household: a detached house in the
+South with the South's median degree days and the training-set median for every
+other numeric predictor, predicted at `r fmt(reference_kwh)` kWh per year. Each
+numeric predictor moves from its first to third quartile so the effects in
+Table 8 are comparable across variables. Because of the square-root scale, any
+given change shifts kWh more when baseline usage is already high.
+
+```{r effects-kable, echo=FALSE}
+report_table(data.frame(effects_table$Change, effects_table$Effect_kWh), digits = 0,
+      format.args = list(big.mark = ","),
+      col.names = c("Change in the reference household", "Effect (kWh per year)"),
+      caption = "Predicted annual kWh change from altering one characteristic of
+                 the reference household (numeric predictors: first to third
+                 quartile)")
+```
+
+\begin{minipage}{\textwidth}
+```{r fig-effects, echo=FALSE, fig.width=5.5, fig.height=2.7, out.width="56%"}
+```
+\begin{center}\textbf{Figure 7.} Predicted consumption of the reference home from the coolest to the hottest areas of each region (pairing each cooling degree-day level with its typical regional heating degree days).\end{center}
+\end{minipage}
+
+The room-count effect depends on climate: moving from
+`r first_quartile[["TOTROOMS"]]` to `r third_quartile[["TOTROOMS"]]` rooms adds
+`r fmt(rooms_effect_by_climate["South"], -1)` kWh to the reference home at the
+South's median degree days, versus
+`r fmt(rooms_effect_by_climate["West"], -1)` kWh when the same home is placed at
+the West's median degree days. Figure 7
+illustrates the fitted regional climate curves: hotter locations correspond to
+higher consumption in the South, in the Midwest and (above roughly 2,500
+cooling degree days) in the West, while the Northeast curve shows no upward
+trend. Region also matters well beyond local weather: at identical degree days
+(3,000 heating and 2,000 cooling), the reference house is predicted at
+`r fmt(same_climate_kwh[1], -2)` kWh in the South compared with
+`r fmt(same_climate_kwh[2], -2)` kWh in the West.
+
+# Conclusions
+
+**Prediction.** The chosen regression achieves a 10-fold CV RMSE of
+`r fmt(comparison[chosen_name, "CV_RMSE"])` kWh and a validation RMSE of
+`r fmt(validation_table[chosen_name, "Validation_RMSE"])` kWh, a clear
+improvement over predicting the training mean
+(`r fmt(comparison["Mean of KWH", "CV_RMSE"])` kWh). Even the most flexible
+tree ensembles leave a large share of consumption unexplained, which suggests
+that important determinants are not among the variables provided; the heating
+fuel and the presence of air conditioning are likely examples.
+
+**Main drivers of consumption.**
+
+- **Household.** Among the numeric predictors, household size has the largest
+  single effect in Table 8: moving from one to three residents adds roughly
+  `r fmt(effects_table["NHSLDMEM", "Effect_kWh"], -2)` kWh per year to the
+  reference home. Adding a second refrigerator raises its predicted usage by
+  about `r fmt(effects_table["NUMFRIG", "Effect_kWh"], -2)` kWh, likely
+  capturing broader appliance ownership as well as the extra unit itself.
+  Income shows a smaller positive association, whereas higher education has a
+  modest negative association once income is held constant.
+- **Dwelling.** Increasing floor area from its first to third quartile adds
+  about `r fmt(effects_table["TOTSQFT_EN", "Effect_kWh"], -2)` kWh per year
+  alone. Because larger homes typically also have more rooms and windows,
+  raising all three together adds about `r fmt(joint_size_effect, -2)` kWh,
+  comparable to household size, and extra rooms add more usage in hot climates.
+  Structure type matters independently of size: holding all other
+  characteristics equal, an apartment in a large building (5+ units) uses
+  roughly `r fmt(-effects_table["Apt 5+", "Effect_kWh"], -2)` kWh less than a
+  detached house, while a mobile home uses roughly
+  `r fmt(effects_table["Mobile", "Effect_kWh"], -2)` kWh more.
+- **Climate and region.** Placed at each region's median climate, the same
+  reference home is predicted at `r fmt(region_effect["South"], -2)` kWh in the
+  South, `r fmt(region_effect["Midwest"], -2)` kWh in the Midwest,
+  `r fmt(region_effect["West"], -2)` kWh in the West and
+  `r fmt(region_effect["Northeast"], -2)` kWh in the Northeast. Degree days
+  alone do not account for these gaps, and their curves differ across regions
+  (Figure 7). A plausible interpretation, though outside knowledge that our data
+  cannot verify, is that region reflects differences in how homes are heated and
+  cooled.
+
+**Limitations.** Because residuals remain right-skewed, the very largest
+electricity users are still under-predicted; the single back-transform
+correction also slightly over-predicts apartments in large buildings. Moreover, as
+these estimates come from cross-sectional survey data, they describe
+associations rather than causal effects. Our linear model with region-specific
+climate curves and rooms by degree days predicts as accurately as the best
+boosting ensemble while making every prediction transparent and easy to
+explain.
+
+```{r session-info, include=FALSE}
+```

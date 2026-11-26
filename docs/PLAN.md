@@ -2,7 +2,7 @@
 
 **Group C – Hunger Games:** Riccardo Palleschi (leader), Alice Nasciuti, Eleonora Raimondo.
 **Deadline:** Sun 6 Dec 2026, 23:59 Europe/Rome.
-**Status:** 24 Nov 2026. Nothing is built yet. All group decisions (D1–D7) are agreed.
+**Status:** 24 Nov 2026. All group decisions (D1–D7) are agreed. Script, report and prediction file are built and waiting for the group's review (section 6). Nothing has been uploaded to Kaggle or MyLuiss.
 
 Task: predict annual household electricity use (`KWH`) and explain what drives it. Score: RMSE in kWh. Grade: 0–3 for the quality of script and report, plus 1 for the best private-leaderboard score.
 
@@ -33,7 +33,7 @@ These facts come from the three Kaggle CSVs. All RMSE figures in this plan are f
 |---|----------|------------|-----|--------|
 | D1 | Response scale | Square root of `KWH` for prediction, with the back-transform correction. The report shows that raw, square root and log were tested, why square root was chosen, and what the correction is | Square root beats raw in all five folds for every model tested and is stable; log is similar on average but unstable (section 4.2) | Agreed |
 | D2 | Outliers | Keep every row, and justify it in the report | Dropping training rows makes predictions worse on untrimmed folds: 5,516 with all rows, 5,527 without `KWH` > 40,000, 5,613 with the IQR rule. The test set contains such households too | Agreed |
-| D3 | Final-model rule | Keep the simpler model. A more complex one replaces it only if it wins by more than one standard error on shared folds | Graded mostly on clarity; small differences are within fold noise | Agreed |
+| D3 | Final-model rule | Keep the simpler model. A more complex one replaces it only if it wins by more than one standard error on shared folds and by enough to justify the loss of simplicity | Graded mostly on clarity; small differences are within fold noise | Agreed |
 | D4 | Interpretation | One model does both jobs. The final model is interpreted with what it offers: effect curves and coefficients for the spline model; variable importance and effect plots if an ensemble wins under D3. Other models appear only in the comparison table | The brief asks for one clearly stated final model whose results are interpreted. Explaining the drivers with a second model would blur which model the conclusions come from | Agreed |
 | D5 | Blending | Not used. One final model | Simpler to explain and to keep consistent across report, script and Kaggle | Agreed |
 | D6 | Code in the report | Pulled from the script with `knitr::read_chunk()` | The PDF shows the code that ran | Agreed |
@@ -164,3 +164,31 @@ author:
 - "\\normalsize\\textbf{Student 2}: Nasciuti Alice, 318631, alice.nasciuti@studenti.luiss.it"
 - "\\normalsize\\textbf{Student 3}: Raimondo Eleonora, 321521, e.raimondo@studenti.luiss.it"
 ```
+
+## 6. Build result (24 Nov, revised 26 Nov after two reviews)
+
+Files: `Group_C.R`, `Group_C.Rmd`, `Group_C.pdf` (15 pages), `submission.csv`, and a copy with a log entry in `submissions/`.
+
+**Final model.** Linear regression for `sqrt(KWH)`: ten terms enter linearly, heating and cooling degree days enter as natural splines (3 degrees of freedom) with a separate curve for each region, and the number of rooms is interacted with both degree-day variables (43 coefficients).
+
+| Model | CV RMSE (10 shared folds, 80%) | RMSE on the held-out 20% |
+|-------|------|------|
+| Mean of `KWH` | 7,088 | 6,716 |
+| Linear, square root | 5,508 | 5,264 |
+| Linear + climate curves by region (final model until 26 Nov) | 5,424 | 5,150 |
+| **Climate curves + rooms by climate (final)** | **5,386** | **5,136** |
+| Boosting, depth 2 | 5,405 | 5,159 |
+
+How the decisions played out:
+- **D1.** Square root beats raw `KWH` by 64 kWh in all ten folds. Log gains the same on average but in only five folds, and its gain comes from seven homes above 60,000 kWh: scored without them it is 27 kWh worse than raw.
+- **D2.** No trimming rule improves the error (5,508 with all rows; 5,513 without studentized residuals above 3 on the square-root scale; 5,524 without homes above 40,000 kWh; 5,608 with the IQR rule).
+- **D3.** Rooms by degree days lowers the error by 38 kWh (standard error 11.5) for two coefficients, so it was added on 26 Nov. Boosting is now 20 kWh behind the final model. Income by degree days (5 kWh) and housing type by region (2 kWh) pass the one-standard-error test but are too small to justify, so they stay out.
+- **Variable forms.** Factors or curves for the ordered codes change nothing; capping `NUMFRIG` and the log of floor area make things worse. They stay as plain numbers.
+- **Not competitive.** Stepwise and the penalised models on the 12 predictors equal plain regression; random forest 5,520; pruned tree 5,890.
+
+Checks done: the script runs in about 8 minutes in a clean session; `submission.csv` is byte-identical between a script run and the knitted report; 5,549 rows, header `ID,KWH`, no missing values.
+
+Still open:
+- The tree-based section uses `tree`, `randomForest` and `gbm`. The course lab on trees is on Mon 30 Nov; if it uses other functions, that section should be aligned with it. It does not affect the final model or the predictions.
+- Every member has to read the script and the report and be able to explain them.
+- Upload, final selection on Kaggle and the MyLuiss upload are still to do (checklist in `REFERENCE.md`).
