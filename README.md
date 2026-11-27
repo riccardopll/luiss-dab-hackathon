@@ -1,25 +1,14 @@
-<h1 align="center">
-TDS10 – Hackathon Report
-</h1>
+# TDS10 – Hackathon Report
 
-<p align="center">
-<b>Group C – Hunger Games</b>
-</p>
+**Group C – Hunger Games**
 
-<p align="center">
-<b>Student 1</b> (leader): Palleschi Riccardo, 319401,
-riccardo.palleschi@studenti.luiss.it<br><b>Student 2</b>: Nasciuti
-Alice, 318631, alice.nasciuti@studenti.luiss.it<br><b>Student 3</b>:
-Raimondo Eleonora, 321521, e.raimondo@studenti.luiss.it
-</p>
+- **Student 1** (leader): Palleschi Riccardo, 319401, riccardo.palleschi@studenti.luiss.it
+- **Student 2**: Nasciuti Alice, 318631, alice.nasciuti@studenti.luiss.it
+- **Student 3**: Raimondo Eleonora, 321521, e.raimondo@studenti.luiss.it
 
-<p align="center">
 Last compiled on: 27 November 2026
-</p>
 
-<p align="center">
-<b>Abstract</b>
-</p>
+**Abstract**
 
 We model 2020 annual electricity consumption for U.S. households using
 twelve predictors covering the home, local climate and household
@@ -32,7 +21,7 @@ accurately as the best boosting model while remaining straightforward to
 interpret. Consumption is mainly associated with household size,
 dwelling size, refrigerators, housing type and region.
 
-# 1. Introduction
+## 1. Introduction
 
 Residential buildings account for a substantial share of electricity
 demand. In this project we have two goals: to **predict** annual
@@ -63,7 +52,7 @@ kWh. All exploration, model selection and diagnostics are carried out
 strictly on the training set; the test set is touched only once at the
 end to produce our submission.
 
-# 2. Data preprocessing
+## 2. Data preprocessing
 
 The training table contains 14 columns: a household ID, the twelve
 predictors and `KWH`. Both files are clean: there are **no missing
@@ -135,15 +124,13 @@ stopifnot(identical(levels(train$TYPEHUQ), levels(test$TYPEHUQ)),
           !anyNA(train), !anyNA(test))
 ```
 
-# 3. Exploratory data analysis
+## 3. Exploratory data analysis
 
 Table 1 reports summary statistics for `KWH` and the numeric predictors
 after preprocessing. Table 2 summarises the frequency, mean consumption
 and mean degree days of each housing type and region.
 
-<div align="center">
-
-<b>Table 1:</b> Summary statistics for KWH and numeric predictors
+**Table 1:** Summary statistics for KWH and numeric predictors
 (training set, after preprocessing)
 
 |            |   Mean |     SD |   Min | Median |     Max | Corr. with KWH |
@@ -160,11 +147,7 @@ and mean degree days of each housing type and region.
 | MONEYPY    | 78,291 | 54,160 | 2,500 | 67,500 | 175,000 |           0.22 |
 | EDUCATION  |    3.4 |    1.1 |   1.0 |    3.0 |     5.0 |           0.04 |
 
-</div>
-
-<div align="center">
-
-<b>Table 2:</b> Frequency, mean KWH and mean degree days by housing type
+**Table 2:** Frequency, mean KWH and mean degree days by housing type
 and region (training set)
 
 | Variable     | Category  | Homes | Share (%) | Mean KWH | Mean HDD65 | Mean CDD65 |
@@ -179,8 +162,6 @@ and region (training set)
 | Region       | Northeast | 2,583 |      20.0 |    8,423 |      5,495 |        919 |
 | Region       | West      | 3,231 |      25.0 |    9,451 |      4,008 |      1,569 |
 
-</div>
-
 **Distribution of the response.** Annual consumption is strongly
 right-skewed: the median is 9,336 kWh while the mean is 10,863 kWh, with
 a maximum of 107,323 kWh. Skewness drops from 1.91 on the raw scale to
@@ -188,12 +169,10 @@ a maximum of 107,323 kWh. Skewness drops from 1.91 on the raw scale to
 swings the skewness negative (-0.56) because a handful of households use
 very little electricity (as low as 42 kWh; Figure 1).
 
-<p align="center"><img src="figures/fig-response-1.png" alt="" width="100%" /></p>
+![Figure 1](figures/fig-response-1.png)
 
-<p align="center">
-<b>Figure 1.</b> Distribution of annual electricity consumption on the
+**Figure 1.** Distribution of annual electricity consumption on the
 raw, square-root and log scales.
-</p>
 
 **Dwelling type, region and household size.** Figure 2 highlights three
 clear patterns. Detached houses (67% of the sample; 12,349 kWh) and
@@ -205,12 +184,10 @@ Northeast (8,423 kWh). Electricity use also climbs with household size,
 rising sharply from one to four members and flattening slightly for
 larger households.
 
-<p align="center"><img src="figures/fig-home-household-1.png" alt="" width="100%" /></p>
+![Figure 2](figures/fig-home-household-1.png)
 
-<p align="center">
-<b>Figure 2.</b> Electricity consumption across housing types, regions
+**Figure 2.** Electricity consumption across housing types, regions
 and household sizes (outliers hidden).
-</p>
 
 **Floor area and climate.** Larger homes generally use more electricity,
 though dispersion around the smooth trend is wide (Figure 3, left). More
@@ -221,19 +198,15 @@ the South stays high across its entire climate range, and heating degree
 days follow different slopes in different regions. This suggests
 allowing climate effects to **vary by region**.
 
-<p align="center"><img src="figures/fig-size-climate-1.png" alt="" width="100%" /></p>
+![Figure 3](figures/fig-size-climate-1.png)
 
-<p align="center">
-<b>Figure 3.</b> Consumption against floor area (with a lowess curve;
+**Figure 3.** Consumption against floor area (with a lowess curve;
 axes capped at 8,000 square feet and 40,000 kWh) and against cooling and
 heating degree days by region.
-</p>
 
-<p align="center"><img src="figures/fig-correlation-1.png" alt="" width="54%" /></p>
+![Figure 4](figures/fig-correlation-1.png)
 
-<p align="center">
-<b>Figure 4.</b> Pairwise correlations among the numeric predictors.
-</p>
+**Figure 4.** Pairwise correlations among the numeric predictors.
 
 **Correlations among predictors.** As shown in Figure 4, the three size
 indicators (`TOTSQFT_EN`, `TOTROOMS`, `WINDOWS`) are moderately
@@ -247,9 +220,9 @@ priorities: test transformations of the right-skewed response (Section
 (especially region-specific climate curves), and retain every predictor,
 as their correlations are moderate.
 
-# 4. Model selection and diagnostics
+## 4. Model selection and diagnostics
 
-## 4.1. Validation design
+### 4.1. Validation design
 
 We randomly divide the training data into an 80% **training part** and a
 20% **validation part**. All model fitting, tuning and comparison happen
@@ -280,7 +253,7 @@ larger than the gap between most competing models. Comparing models
 **fold by fold** cancels out this split variation and lets us quantify
 differences via their mean and standard error.
 
-## 4.2. Response scale and outliers
+### 4.2. Response scale and outliers
 
 Using an additive linear model with all predictors, we compare three
 response scales from the course: raw `KWH`, `sqrt(KWH)` and `log(KWH)`.
@@ -307,9 +280,7 @@ sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
 }
 ```
 
-<div align="center">
-
-<b>Table 3:</b> Additive linear model across three response scales:
+**Table 3:** Additive linear model across three response scales:
 10-fold CV RMSE in kWh
 
 |             | Uncorrected | Corrected | Gain vs raw |  SE | Folds better |
@@ -317,8 +288,6 @@ sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
 | Raw KWH     |       5,572 |     5,572 |           0 |   0 |            0 |
 | Square root |       5,537 |     5,508 |         -64 |  10 |           10 |
 | Log         |       5,581 |     5,507 |         -64 |  39 |            5 |
-
-</div>
 
 As Table 3 shows, `sqrt(KWH)` cuts CV RMSE by 64 kWh and beats raw `KWH`
 in **every single fold** (SE 10 kWh). Once corrected, `log(KWH)`
@@ -335,12 +304,10 @@ residual diagnostics: the Breusch–Pagan statistic drops from 547 to 262
 to 0.56, though some heteroskedasticity and a heavy upper tail remain
 (Figure 5).
 
-<p align="center"><img src="figures/fig-scale-diagnostics-1.png" alt="" width="100%" /></p>
+![Figure 5](figures/fig-scale-diagnostics-1.png)
 
-<p align="center">
-<b>Figure 5.</b> Residual diagnostics for the additive linear model on
+**Figure 5.** Residual diagnostics for the additive linear model on
 the raw and square-root scales.
-</p>
 
 **Outliers.** To check whether extreme observations harm the fit, we
 remove high-consumption or high-residual rows strictly inside each CV
@@ -355,11 +322,11 @@ extreme observations are real high-usage households, and the test set
 comes from the same survey; hiding them during fitting makes the model
 under-predict such homes. **We keep every row.**
 
-## 4.3. Linear models
+### 4.3. Linear models
 
 In the baseline linear regression on raw `KWH`, every predictor
 coefficient is significant at the 1% level except `WINDOWS` (p-value
-0.09), and the largest VIF is 3.7 (<code>HDD65</code>), confirming that
+0.09), and the largest VIF is 3.7 (`HDD65`), confirming that
 collinearity is not severe.
 
 **Functional forms.** Switching to the square-root scale, we test
@@ -376,9 +343,7 @@ and focus nonlinear modelling on climate.
 degree-day variables to interact with `REGIONC` with increasing
 flexibility (Table 4).
 
-<div align="center">
-
-<b>Table 4:</b> Adding region-specific degree-day terms to the
+**Table 4:** Adding region-specific degree-day terms to the
 square-root linear model: 10-fold CV RMSE in kWh
 
 |                          | CV RMSE | Difference vs linear |  SE |
@@ -388,8 +353,6 @@ square-root linear model: 10-fold CV RMSE in kWh
 | Splines df 2 by region   |   5,433 |                  -75 |  13 |
 | Splines df 3 by region   |   5,424 |                  -84 |  13 |
 | Splines df 4 by region   |   5,425 |                  -83 |  15 |
-
-</div>
 
 Straight lines per region barely improve on the additive model, showing
 that **curved** regional effects are needed. Natural cubic splines with
@@ -420,7 +383,7 @@ coefficients). Gains this small (under 0.1% of RMSE) do not justify
 letting two more effects vary with climate or region, so we leave them
 out (Section 4.6).
 
-## 4.4. Subset selection and regularisation
+### 4.4. Subset selection and regularisation
 
 **Stepwise selection.** Both forward and backward selection (repeated
 from scratch inside every CV fold so selection never uses held-out rows)
@@ -437,7 +400,7 @@ terms and achieves 5,449 kWh. While better than the plain linear model,
 it does not beat our targeted climate interactions and is far less
 transparent.
 
-## 4.5. Non-linear and tree-based models
+### 4.5. Non-linear and tree-based models
 
 - **GAM.** Fitting smoothing splines to seven numeric predictors (the
   other terms enter linearly) yields 5,472 kWh: curvature helps over the
@@ -453,14 +416,12 @@ transparent.
   giving 5,405 kWh, the lowest cross-validated error among the
   non-linear models.
 
-## 4.6. Comparison and choice
+### 4.6. Comparison and choice
 
 Table 5 summarises the 10-fold CV errors of our main models on the
 shared folds.
 
-<div align="center">
-
-<b>Table 5:</b> 10-fold CV RMSE in kWh on shared folds. Differences are
+**Table 5:** 10-fold CV RMSE in kWh on shared folds. Differences are
 paired fold by fold against the chosen model
 
 |                                   | CV RMSE |  SE | Diff. vs chosen | SE of diff. |
@@ -478,8 +439,6 @@ paired fold by fold against the chosen model
 | Boosting, depth 1                 | 5,443   |  86 | 57              | 19          |
 | Boosting, depth 2                 | 5,405   |  84 | 20              | 17          |
 | Boosting, depth 4                 | 5,409   |  85 | 23              | 17          |
-
-</div>
 
 Rather than picking purely by raw RMSE, we follow a parsimony rule:
 **keep the simpler, interpretable model unless a more complex
@@ -502,9 +461,7 @@ remaining an ordinary linear regression whose individual effects can be
 read directly, whereas boosting offers only variable-importance rankings
 and average partial-dependence curves.
 
-<div align="center">
-
-<b>Table 6:</b> Final check on the untouched 20% validation set
+**Table 6:** Final check on the untouched 20% validation set
 
 |  | CV RMSE (training part) | RMSE on validation part |
 |----|---:|---:|
@@ -513,8 +470,6 @@ and average partial-dependence curves.
 | Linear + climate curves by region | 5,424 | 5,150 |
 | Climate curves + rooms by climate | 5,386 | 5,136 |
 | Boosting, depth 2 | 5,405 | 5,159 |
-
-</div>
 
 **Validation and diagnostics.** On the untouched validation part (Table
 6), the chosen model achieves the lowest error, ahead of both the
@@ -547,15 +502,13 @@ large-building apartments and 596 for detached houses. Using a separate
 correction per housing type changes CV RMSE by only 1.3 kWh, so we
 retain the single correction.
 
-<p align="center"><img src="figures/fig-diagnostics-1.png" alt="" width="100%" /></p>
+![Figure 6](figures/fig-diagnostics-1.png)
 
-<p align="center">
-<b>Figure 6.</b> Diagnostics for the chosen model: residuals on the
+**Figure 6.** Diagnostics for the chosen model: residuals on the
 training part (left, middle) and predicted vs observed values on the
 validation part (right).
-</p>
 
-# 5. Final model and prediction
+## 5. Final model and prediction
 
 Our final model is a linear regression for `sqrt(KWH)` in which ten
 terms enter linearly, `HDD65` and `CDD65` enter as natural cubic splines
@@ -586,9 +539,7 @@ script writes `submission.csv` with 5,549 positive predictions from
 1,289 to 43,972 kWh. On the full training set, the model has an $R^2$ of
 0.45 on the square-root scale.
 
-<div align="center">
-
-<b>Table 7:</b> Final model coefficients outside the regional climate
+**Table 7:** Final model coefficients outside the regional climate
 curves (square-root scale; housing types relative to detached)
 
 | Term                         | Estimate |   SE | Bootstrap SE |  p-value |
@@ -608,8 +559,6 @@ curves (square-root scale; housing types relative to detached)
 | No heating or no thermostat  |    -2.96 | 1.29 |         1.21 |    0.021 |
 | Rooms x CDD65 (per 1,000)    |     1.05 | 0.13 |         0.16 | \< 0.001 |
 | Rooms x HDD65 (per 1,000)    |     0.18 | 0.06 |         0.06 |    0.004 |
-
-</div>
 
 **Coefficients.** In Table 7, every coefficient is significant at the 1%
 level except `WINDOWS`, `NO_HEAT_CTRL` and the `TOTROOMS` main effect
@@ -633,9 +582,7 @@ third quartile so the effects in Table 8 are comparable across
 variables. Because of the square-root scale, any given change shifts kWh
 more when baseline usage is already high.
 
-<div align="center">
-
-<b>Table 8:</b> Predicted annual kWh change from altering one
+**Table 8:** Predicted annual kWh change from altering one
 characteristic of the reference household (numeric predictors: first to
 third quartile)
 
@@ -655,15 +602,11 @@ third quartile)
 | Detached house to apartment (5+ units)  |                -2,214 |
 | No heating or no thermostat             |                  -623 |
 
-</div>
+![Figure 7](figures/fig-effects-1.png)
 
-<p align="center"><img src="figures/fig-effects-1.png" alt="" width="56%" /></p>
-
-<p align="center">
-<b>Figure 7.</b> Predicted consumption of the reference home from the
+**Figure 7.** Predicted consumption of the reference home from the
 coolest to the hottest areas of each region (pairing each cooling
 degree-day level with its typical regional heating degree days).
-</p>
 
 The room-count effect depends on climate: moving from 5 to 8 rooms adds
 830 kWh to the reference home at the South’s median degree days, versus
@@ -676,7 +619,7 @@ local weather: at identical degree days (3,000 heating and 2,000
 cooling), the reference house is predicted at 11,200 kWh in the South
 compared with 8,800 kWh in the West.
 
-# 6. Conclusions
+## 6. Conclusions
 
 **Prediction.** The chosen regression achieves a 10-fold CV RMSE of
 5,386 kWh and a validation RMSE of 5,136 kWh, a clear improvement over
