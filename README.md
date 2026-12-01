@@ -76,7 +76,7 @@ modelling, we make four preparation choices:
 3.  **Keep ordered codes numeric.** `WINDOWS`, `EDUCATION`, `MONEYPY`
     and `NHSLDMEM` represent ordered levels. We retain them as numeric
     predictors after confirming in Section 4.3 that factor or spline
-    encodings do not lower cross-validated error.
+    encodings do not materially lower cross-validated error.
 4.  **Keep all observations.** Although `KWH` has very large values,
     they belong to genuine households, and the test set comes from the
     same survey; removing them hurts out-of-sample predictions (Section
@@ -175,8 +175,8 @@ raw, square-root and log scales.
 **Dwelling type, region and household size.** Figure 2 highlights three
 clear patterns. Detached houses (67% of the sample; 12,349 kWh) and
 mobile homes (12,474 kWh) average roughly twice the usage of apartments
-in buildings with five or more units (5,931 kWh), confirming that
-`TYPEHUQ` is categorical rather than numeric. Regionally, mean
+in buildings with five or more units (5,931 kWh), consistent with
+treating `TYPEHUQ` as categorical rather than numeric. Regionally, mean
 consumption is highest in the South (13,503 kWh) and lowest in the
 Northeast (8,423 kWh). Electricity use also climbs with household size,
 rising sharply from one to four members and flattening slightly for
