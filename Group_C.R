@@ -68,14 +68,14 @@ housing_labels <- c("Detached", "Mobile", "Attached", "Apt 2-4",
                     "Apt 5+")
 
 prepare_data <- function(data, typical_temp) {
-  # Housing type is a category; detached (code 2, 67% of homes) is the baseline
+  # Housing type is a category; baseline is detached (code 2, 67%)
   data$TYPEHUQ <- factor(data$TYPEHUQ, levels = c(2, 1, 3, 4, 5),
                          labels = housing_labels)
   # South (largest region) is the baseline
   data$REGIONC <- factor(
     data$REGIONC, levels = c("SOUTH", "MIDWEST", "NORTHEAST", "WEST"),
     labels = c("South", "Midwest", "Northeast", "West"))
-  # -2 would be read as -2 degrees F: flag it and use the training median
+  # -2 would be read as -2 degrees F: flag it, use the training median
   data$NO_HEAT_CTRL <- as.numeric(data$TEMPHOME == -2)
   data$TEMPHOME[data$TEMPHOME == -2] <- typical_temp
   data
@@ -209,8 +209,8 @@ plot_curves_by_region("HDD65", "Heating degree days")
 ## ---- fig-correlation ----
 predictor_cor <- cor(train[setdiff(numeric_vars, "KWH")])
 corrplot(predictor_cor, method = "color", type = "lower", diag = FALSE,
-         addCoef.col = "black", number.cex = 0.72, tl.col = "black",
-         tl.cex = 0.85, mar = c(0, 0, 0, 0))
+         addCoef.col = "black", number.cex = 0.85, tl.col = "black",
+         tl.cex = 1.1, mar = c(0, 0, 0, 0))
 
 
 ## ---- eda-extra ----
@@ -237,7 +237,7 @@ valid_rows <- sample(n, round(0.2 * n))
 train_part <- train[-valid_rows, ]
 valid_part <- train[valid_rows, ]
 
-# One set of 10 folds for every model, so models are compared fold by fold
+# The same 10 folds for every model, so they are compared fold by fold
 K <- 10
 set.seed(seed)
 fold_id <- sample(rep(1:K, length.out = nrow(train_part)))
@@ -249,7 +249,8 @@ rmse <- function(observed, predicted) {
 }
 
 # Squaring a sqrt(KWH) prediction is biased down, because
-# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); the mean squared residual adds it back
+# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)). Adding the mean squared residual
+# corrects it
 sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
   pred_sqrt^2 + mean(resid_sqrt^2)
 }

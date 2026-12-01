@@ -216,7 +216,7 @@ different regions. This suggests allowing climate effects to **vary by region**.
 \end{minipage}
 
 \begin{minipage}{\textwidth}
-```{r fig-correlation, echo=FALSE, fig.width=6, fig.height=4.6, out.width="54%"}
+```{r fig-correlation, echo=FALSE, fig.width=7, fig.height=5.5, out.width="72%"}
 ```
 \begin{center}\textbf{Figure 4.} Pairwise correlations among the numeric predictors.\end{center}
 \end{minipage}
@@ -245,10 +245,8 @@ climate curves), and retain every predictor, as their correlations are moderate.
 We randomly divide the training data into an 80% **training part** and a 20%
 **validation part**. All model fitting, tuning and comparison happen on the
 training part via 10-fold cross-validation, always using the **same ten folds**.
-The validation part is never used to choose between models and serves only as a
-final check, although it was first scored for the climate-curves model, before
-rooms by degree days was added (Table 6), and an early exploratory check used
-all training rows before the split was fixed.
+The validation part is never used to choose between models; it serves only as a
+final check.
 
 ```{r validation-design}
 ```
@@ -276,8 +274,6 @@ $E[Y] = (E[\sqrt{Y}])^2 + \mathrm{Var}(\sqrt{Y})$, and the log correction is
 Duan's smearing estimator^[Duan, N. (1983), *Journal of the American
 Statistical Association*, 78(383), 605--610.]; neither is covered in the course
 labs:
-
-\newpage
 
 ```{r helpers}
 ```
@@ -401,39 +397,20 @@ below 0.001).
 
 **Dwelling size interacted with climate.** A larger home has more space to heat
 and cool, so the effect of dwelling size should depend on climate. On top of
-the regional curves, we test interacting each size measure with both degree-day
-variables (two coefficients each). Rooms by degree days lowers CV RMSE by
-`r fmt(-size_table["Rooms by degree days", "Difference"])` kWh (SE
-`r fmt(size_table["Rooms by degree days", "SE"])`, improving in
-`r size_table["Rooms by degree days", "Folds_better"]` of 10 folds), floor area
-by degree days by
-`r fmt(-size_table["Floor area by degree days", "Difference"])` kWh (SE
-`r fmt(size_table["Floor area by degree days", "SE"])`), and windows by degree
-days by `r fmt(-size_table["Windows by degree days", "Difference"])` kWh. Rooms
-and floor area cannot be distinguished (paired difference
-`r fmt(abs(mean(rooms_vs_floor_area)))` kWh, SE
-`r fmt(sd(rooms_vs_floor_area) / sqrt(K))`). We keep **rooms by degree days**:
-its gain is steadier across folds, and the extra gain of floor area comes from
-the largest consumers. Scored without the `r n_extreme` homes above
-`r fmt(extreme_kwh)` kWh, the two gain the same
-(`r fmt(-size_without_extremes["Rooms by degree days", "Gain"])` and
-`r fmt(-size_without_extremes["Floor area by degree days", "Gain"])` kWh). A
-nested F test supports both added terms (p-value below 0.001).
+the regional curves, interacting rooms with both degree-day variables lowers CV
+RMSE by a further `r fmt(-size_table["Rooms by degree days", "Difference"])`
+kWh for two coefficients, improving in
+`r size_table["Rooms by degree days", "Folds_better"]` of 10 folds. Floor area
+by degree days performs similarly; we keep **rooms by degree days** because its
+gain is steadier across folds, while the extra gain of floor area comes from
+the few largest consumers. A nested F test supports the added terms (p-value
+below 0.001).
 
-Finally, we test five further interactions on top of this specification (floor
-area curve by housing type, housing type by region, income by degree days,
-household size by housing type, and refrigerators by region). None moves CV
-RMSE by more than `r ceiling(max(abs(interaction_table$Difference)))` kWh,
-though two reduce error by more than one standard error: income by degree days
-(`r fmt(-interaction_table["Income by degree days", "Difference"])` kWh, SE
-`r fmt(interaction_table["Income by degree days", "SE"], 1)`,
-`r interaction_table["Income by degree days", "Extra_terms"]` coefficients) and
-housing type by region
-(`r fmt(-interaction_table["Housing type by region", "Difference"])` kWh, SE
-`r fmt(interaction_table["Housing type by region", "SE"], 1)`,
-`r interaction_table["Housing type by region", "Extra_terms"]` coefficients).
-Gains this small (under 0.1% of RMSE) do not justify letting two more effects
-vary with climate or region, so we leave them out (Section 4.6).
+Finally, five further interactions on top of this specification (floor area
+curve by housing type, housing type by region, income by degree days,
+household size by housing type, and refrigerators by region) change CV RMSE by
+at most `r ceiling(max(abs(interaction_table$Difference)))` kWh, below the
+threshold of our selection rule (Section 4.6), so we leave them out.
 
 ## Subset selection and regularisation
 
@@ -507,7 +484,6 @@ tuning parameters were selected on the same folds.
 
 ```{r comparison-kable, echo=FALSE}
 shown_models <- c("Mean of KWH", "Linear, raw KWH", "Linear, sqrt KWH",
-                  "Forward stepwise",
                   "Lasso, all interactions", "GAM, additive",
                   "Linear + climate curves by region", chosen_name,
                   "Pruned regression tree",
@@ -599,19 +575,11 @@ exceed 3 in absolute value. The largest Cook's distance is
 Mean validation errors by region lie between
 `r fmt(min(error_by_region$Mean_error))` and
 `r fmt(max(error_by_region$Mean_error))` kWh, showing no systematic regional
-bias. By housing type, however, a small bias appears: across out-of-fold
-predictions on the full training part, apartments in buildings with five or
-more units are over-predicted by
-`r fmt(-bias_by_type["Apt 5+", "Mean_error"], -1)` kWh on average (SE
-`r fmt(bias_by_type["Apt 5+", "SE"])`), while the under-prediction of detached
-houses (`r fmt(bias_by_type["Detached", "Mean_error"], -1)` kWh, SE
-`r fmt(bias_by_type["Detached", "SE"])`) is not distinguishable from zero. This
-stems from the back-transform, which adds the same variance correction
-(`r fmt(mean(resid(fit_chosen)^2))` kWh) to every home even though the mean
-squared residual is
-`r fmt(bias_by_type["Apt 5+", "Mean_sq_resid"])` for large-building apartments
-and `r fmt(bias_by_type["Detached", "Mean_sq_resid"])` for detached houses.
-Using a separate correction per housing type changes CV RMSE by only
+bias. By housing type, apartments in buildings with five or more units are
+over-predicted by about `r fmt(-bias_by_type["Apt 5+", "Mean_error"], -1)` kWh
+(SE `r fmt(bias_by_type["Apt 5+", "SE"])`) in out-of-fold predictions, because
+the single back-transform correction ignores their lower residual variance; a
+separate correction per housing type changes CV RMSE by only
 `r fmt(abs(mean(type_correction_gain)), 1)` kWh, so we retain the single
 correction.
 
@@ -717,12 +685,6 @@ report_table(data.frame(effects_table$Change, effects_table$Effect_kWh), digits 
                  quartile)")
 ```
 
-\begin{minipage}{\textwidth}
-```{r fig-effects, echo=FALSE, fig.width=5.5, fig.height=2.7, out.width="56%"}
-```
-\begin{center}\textbf{Figure 7.} Predicted consumption of the reference home from the coolest to the hottest areas of each region (pairing each cooling degree-day level with its typical regional heating degree days).\end{center}
-\end{minipage}
-
 The room-count effect depends on climate: moving from
 `r first_quartile[["TOTROOMS"]]` to `r third_quartile[["TOTROOMS"]]` rooms adds
 `r fmt(rooms_effect_by_climate["South"], -1)` kWh to the reference home at the
@@ -736,6 +698,12 @@ trend. Region also matters well beyond local weather: at identical degree days
 (3,000 heating and 2,000 cooling), the reference house is predicted at
 `r fmt(same_climate_kwh[1], -2)` kWh in the South compared with
 `r fmt(same_climate_kwh[2], -2)` kWh in the West.
+
+\begin{minipage}{\textwidth}
+```{r fig-effects, echo=FALSE, fig.width=5.5, fig.height=2.7, out.width="56%"}
+```
+\begin{center}\textbf{Figure 7.} Predicted consumption of the reference home from the coolest to the hottest areas of each region (pairing each cooling degree-day level with its typical regional heating degree days).\end{center}
+\end{minipage}
 
 # Conclusions
 

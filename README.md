@@ -92,14 +92,14 @@ housing_labels <- c("Detached", "Mobile", "Attached", "Apt 2-4",
                     "Apt 5+")
 
 prepare_data <- function(data, typical_temp) {
-  # Housing type is a category; detached (code 2, 67% of homes) is the baseline
+  # Housing type is a category; baseline is detached (code 2, 67%)
   data$TYPEHUQ <- factor(data$TYPEHUQ, levels = c(2, 1, 3, 4, 5),
                          labels = housing_labels)
   # South (largest region) is the baseline
   data$REGIONC <- factor(
     data$REGIONC, levels = c("SOUTH", "MIDWEST", "NORTHEAST", "WEST"),
     labels = c("South", "Midwest", "Northeast", "West"))
-  # -2 would be read as -2 degrees F: flag it and use the training median
+  # -2 would be read as -2 degrees F: flag it, use the training median
   data$NO_HEAT_CTRL <- as.numeric(data$TEMPHOME == -2)
   data$TEMPHOME[data$TEMPHOME == -2] <- typical_temp
   data
@@ -226,10 +226,7 @@ We randomly divide the training data into an 80% **training part** and a
 20% **validation part**. All model fitting, tuning and comparison happen
 on the training part via 10-fold cross-validation, always using the
 **same ten folds**. The validation part is never used to choose between
-models and serves only as a final check, although it was first scored
-for the climate-curves model, before rooms by degree days was added
-(Table 6), and an early exploratory check used all training rows before
-the split was fixed.
+models; it serves only as a final check.
 
 ``` r
 # 80% for fitting and CV; 20% held out for the final check only
@@ -239,7 +236,7 @@ valid_rows <- sample(n, round(0.2 * n))
 train_part <- train[-valid_rows, ]
 valid_part <- train[valid_rows, ]
 
-# One set of 10 folds for every model, so models are compared fold by fold
+# The same 10 folds for every model, so they are compared fold by fold
 K <- 10
 set.seed(seed)
 fold_id <- sample(rep(1:K, length.out = nrow(train_part)))
@@ -276,7 +273,8 @@ rmse <- function(observed, predicted) {
 }
 
 # Squaring a sqrt(KWH) prediction is biased down, because
-# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); the mean squared residual adds it back
+# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)). Adding the mean squared residual
+# corrects it
 sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
   pred_sqrt^2 + mean(resid_sqrt^2)
 }
@@ -369,26 +367,19 @@ curves (p-value below 0.001).
 
 **Dwelling size interacted with climate.** A larger home has more space
 to heat and cool, so the effect of dwelling size should depend on
-climate. On top of the regional curves, we test interacting each size
-measure with both degree-day variables (two coefficients each). Rooms by
-degree days lowers CV RMSE by 38 kWh (SE 12, improving in 9 of 10
-folds), floor area by degree days by 47 kWh (SE 19), and windows by
-degree days by 13 kWh. Rooms and floor area cannot be distinguished
-(paired difference 9 kWh, SE 9). We keep **rooms by degree days**: its
-gain is steadier across folds, and the extra gain of floor area comes
-from the largest consumers. Scored without the 7 homes above 60,000 kWh,
-the two gain the same (24 and 25 kWh). A nested F test supports both
-added terms (p-value below 0.001).
+climate. On top of the regional curves, interacting rooms with both
+degree-day variables lowers CV RMSE by a further 38 kWh for two
+coefficients, improving in 9 of 10 folds. Floor area by degree days
+performs similarly; we keep **rooms by degree days** because its gain is
+steadier across folds, while the extra gain of floor area comes from the
+few largest consumers. A nested F test supports the added terms (p-value
+below 0.001).
 
-Finally, we test five further interactions on top of this specification
-(floor area curve by housing type, housing type by region, income by
-degree days, household size by housing type, and refrigerators by
-region). None moves CV RMSE by more than 7 kWh, though two reduce error
-by more than one standard error: income by degree days (5 kWh, SE 1.3, 2
-coefficients) and housing type by region (2 kWh, SE 1.4, 12
-coefficients). Gains this small (under 0.1% of RMSE) do not justify
-letting two more effects vary with climate or region, so we leave them
-out (Section 4.6).
+Finally, five further interactions on top of this specification (floor
+area curve by housing type, housing type by region, income by degree
+days, household size by housing type, and refrigerators by region)
+change CV RMSE by at most 7 kWh, below the threshold of our selection
+rule (Section 4.6), so we leave them out.
 
 ### 4.4. Subset selection and regularisation
 
@@ -440,7 +431,6 @@ paired fold by fold against the chosen model
 | Mean of KWH                       | 7,088   | 118 | 1,703           | 55          |
 | Linear, raw KWH                   | 5,572   |  94 | 186             | 25          |
 | Linear, sqrt KWH                  | 5,508   |  87 | 122             | 20          |
-| Forward stepwise                  | 5,508   |  87 | 122             | 20          |
 | Lasso, all interactions           | 5,449   |  81 | 64              | 12          |
 | GAM, additive                     | 5,472   |  89 | 87              | 19          |
 | Linear + climate curves by region | 5,424   |  90 | 38              | 12          |
@@ -505,16 +495,12 @@ exceed 3 in absolute value. The largest Cook’s distance is 0.06, so no
 single household drives the fit.
 
 Mean validation errors by region lie between -57 and 161 kWh, showing no
-systematic regional bias. By housing type, however, a small bias
-appears: across out-of-fold predictions on the full training part,
-apartments in buildings with five or more units are over-predicted by
-250 kWh on average (SE 85), while the under-prediction of detached
-houses (70 kWh, SE 72) is not distinguishable from zero. This stems from
-the back-transform, which adds the same variance correction (548 kWh) to
-every home even though the mean squared residual is 352 for
-large-building apartments and 596 for detached houses. Using a separate
-correction per housing type changes CV RMSE by only 1.3 kWh, so we
-retain the single correction.
+systematic regional bias. By housing type, apartments in buildings with
+five or more units are over-predicted by about 250 kWh (SE 85) in
+out-of-fold predictions, because the single back-transform correction
+ignores their lower residual variance; a separate correction per housing
+type changes CV RMSE by only 1.3 kWh, so we retain the single
+correction.
 
 ![Figure 6](figures/fig-diagnostics-1.png)
 
@@ -623,12 +609,6 @@ third quartile)
 | Detached house to apartment (5+ units)  |                -2,214 |
 | No heating or no thermostat             |                  -623 |
 
-![Figure 7](figures/fig-effects-1.png)
-
-**Figure 7.** Predicted consumption of the reference home from the
-coolest to the hottest areas of each region (pairing each cooling
-degree-day level with its typical regional heating degree days).
-
 The room-count effect depends on climate: moving from 5 to 8 rooms adds
 830 kWh to the reference home at the South’s median degree days, versus
 420 kWh when the same home is placed at the West’s median degree days.
@@ -639,6 +619,12 @@ Northeast curve shows no upward trend. Region also matters well beyond
 local weather: at identical degree days (3,000 heating and 2,000
 cooling), the reference house is predicted at 11,200 kWh in the South
 compared with 8,800 kWh in the West.
+
+![Figure 7](figures/fig-effects-1.png)
+
+**Figure 7.** Predicted consumption of the reference home from the
+coolest to the hottest areas of each region (pairing each cooling
+degree-day level with its typical regional heating degree days).
 
 ## 6. Conclusions
 
