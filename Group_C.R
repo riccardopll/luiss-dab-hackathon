@@ -1,22 +1,16 @@
-###############################################################################
 # TDS10 - Data Analysis for Business - Hackathon
 # Group C - Hunger Games
-# Members: Palleschi Riccardo (leader), Nasciuti Alice, Raimondo Eleonora
+# Palleschi Riccardo (leader), Nasciuti Alice, Raimondo Eleonora
 #
-# Goal: predict annual household electricity consumption (KWH) in the U.S.
-#       and identify its main drivers. Evaluation metric: RMSE in kWh.
+# Predicts annual household electricity consumption (KWH); metric: RMSE in kWh.
+# Put train.csv, test.csv and sample_submission.csv in the working directory
+# or in data/, then run top to bottom (about 8 minutes). Writes submission.csv.
 #
-# Usage: place train.csv, test.csv and sample_submission.csv in the working
-# directory (or in a "data/" subfolder) and run this script top to bottom
-# (runtime is roughly 8 minutes). Outputs submission.csv for Kaggle.
+# Packages: install.packages(c("glmnet", "gam", "tree", "randomForest", "gbm",
+#                              "corrplot", "car", "lmtest"))
 #
-# Required packages (install once from the R Console before running):
-# install.packages(c("glmnet", "gam", "tree", "randomForest", "gbm",
-#                    "corrplot", "car", "lmtest"))
-#
-# Note: "## ---- name ----" lines label code chunks so knitr::read_chunk() in
-# Group_C.Rmd executes this exact script rather than a separate copy.
-###############################################################################
+# The "## ---- name ----" lines are chunk labels: Group_C.Rmd runs this script
+# through knitr::read_chunk(), so they must stay.
 
 
 ## ---- setup ----
@@ -34,7 +28,7 @@ seed <- 2026           # fixed seed reset before every random step
 
 
 ## ---- load-data ----
-# Look for each CSV in the working directory first, then fall back to data/
+# CSVs are read from the working directory, or from data/
 find_file <- function(file_name) {
   if (file.exists(file_name)) file_name else file.path("data", file_name)
 }
@@ -49,18 +43,18 @@ print(dim(test_raw))
 str(train_raw)
 print(summary(train_raw))
 
-# Check for missing values, duplicate IDs and train/test ID overlap
+# Missing values, duplicate IDs, IDs shared by train and test
 print(colSums(is.na(train_raw)))
 print(colSums(is.na(test_raw)))
 print(sum(duplicated(train_raw$ID)))
 print(sum(duplicated(test_raw$ID)))
 print(length(intersect(train_raw$ID, test_raw$ID)))
 
-# Inspect TEMPHOME == -2 (RECS code for no heating or no thermostat)
+# TEMPHOME == -2 is the RECS code for no heating or no thermostat
 print(table(train_raw$TEMPHOME == -2))
 print(table(train_raw$REGIONC, train_raw$TEMPHOME == -2))
 
-# Inspect distributions of categorical and discrete coded predictors
+# Counts of the coded predictors
 print(table(train_raw$TYPEHUQ))
 print(table(train_raw$REGIONC))
 print(table(train_raw$WINDOWS))
@@ -69,47 +63,40 @@ print(table(train_raw$NUMFRIG))
 
 
 ## ---- prepare-data ----
-# Shared preprocessing function so train and test use identical coding
+# Same coding for train and test
 housing_labels <- c("Detached", "Mobile", "Attached", "Apt 2-4",
                     "Apt 5+")
 
 prepare_data <- function(data, typical_temp) {
-  # TYPEHUQ codes 1-5 are dwelling categories, not numbers.
-  # Set single-family detached (code 2, 67% of homes) as the baseline.
+  # Housing type is a category; detached (code 2, 67% of homes) is the baseline
   data$TYPEHUQ <- factor(data$TYPEHUQ, levels = c(2, 1, 3, 4, 5),
                          labels = housing_labels)
-  # Convert region to factor with South (largest group) as baseline
+  # South (largest region) is the baseline
   data$REGIONC <- factor(
     data$REGIONC, levels = c("SOUTH", "MIDWEST", "NORTHEAST", "WEST"),
     labels = c("South", "Midwest", "Northeast", "West"))
-  # Flag TEMPHOME = -2 (no heating/thermostat) with a dummy and replace
-  # -2 by the training median so it is not read as -2 degrees F
+  # -2 would be read as -2 degrees F: flag it and use the training median
   data$NO_HEAT_CTRL <- as.numeric(data$TEMPHOME == -2)
   data$TEMPHOME[data$TEMPHOME == -2] <- typical_temp
   data
 }
 
-# Compute the replacement temperature from training rows only
+# Median from training rows only
 typical_temp <- median(train_raw$TEMPHOME[train_raw$TEMPHOME != -2])
 
 train <- prepare_data(train_raw, typical_temp)
 test  <- prepare_data(test_raw,  typical_temp)
 
-# Remove ID from predictors; keep test IDs for the submission file
+# ID is not a predictor; test IDs are kept for the submission
 train$ID <- NULL
 test_id  <- test$ID
 test$ID  <- NULL
 
-# Verify aligned factor levels and zero NAs before modelling
+# Same factor levels in both sets, no missing values
 stopifnot(identical(levels(train$TYPEHUQ), levels(test$TYPEHUQ)),
           identical(levels(train$REGIONC), levels(test$REGIONC)),
           !anyNA(train), !anyNA(test))
 
-
-## ---- section-exploratory-data-analysis ----
-# =============================================================================
-# 1. EXPLORATORY DATA ANALYSIS
-# =============================================================================
 
 ## ---- eda-summary-table ----
 numeric_vars <- c("KWH", "TOTSQFT_EN", "TOTROOMS", "WINDOWS", "HDD65", "CDD65",
@@ -124,7 +111,7 @@ summary_table <- data.frame(
 )
 print(round(summary_table, 2))
 
-# Counts, shares, mean KWH and mean degree days for categorical predictors
+# Homes, share, mean KWH and mean degree days per category
 frequency_of <- function(groups) {
   data.frame(Homes    = as.vector(table(groups)),
              Share    = as.vector(100 * prop.table(table(groups))),
@@ -139,13 +126,13 @@ print(round(region_table))
 
 
 ## ---- fig-response ----
-# Shared layout for three-panel figures so labels stay readable in the PDF
+# Layout shared by the three-panel figures
 three_panels <- function(bottom_margin = 4.5) {
   par(mfrow = c(1, 3), mar = c(bottom_margin, 4.5, 2.5, 1), cex.lab = 1.4,
       cex.axis = 1.3, cex.main = 1.5)
 }
 
-# Axis labels are placed by hand where R would otherwise drop some of them
+# Axis ticks are set by hand where R drops labels
 three_panels()
 hist(train$KWH / 1000, breaks = 50, col = "grey60", border = "white",
      main = "KWH", xlab = "Thousand kWh", yaxt = "n")
@@ -165,12 +152,12 @@ response_skewness <- c(raw  = skewness(train$KWH),
 print(round(response_skewness, 2))
 print(quantile(train$KWH, c(0.01, 0.25, 0.5, 0.75, 0.99)))
 
-# Inspect the 5 highest and 5 lowest consumers to confirm values are plausible
+# Five highest and five lowest consumers
 shown <- c("KWH", "TOTSQFT_EN", "NUMFRIG", "TYPEHUQ", "REGIONC")
 print(train[order(-train$KWH)[1:5], shown])
 print(train[order(train$KWH)[1:5], shown])
 
-# Share of observations flagged by the standard 1.5 * IQR rule (Lab 2)
+# Share of homes outside the 1.5 * IQR rule (Lab 2)
 q1 <- quantile(train$KWH, 0.25)
 q3 <- quantile(train$KWH, 0.75)
 iqr_bounds <- c(q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1))
@@ -194,8 +181,8 @@ boxplot(KWH / 1000 ~ NHSLDMEM, data = train, outline = FALSE,
 region_colours <- c(South = "firebrick", Midwest = "steelblue",
                     Northeast = "darkgreen", West = "darkorange")
 
-# Fit one lowess curve per region and trim to its 10th-90th percentile range
-# so sparse extreme climate values do not distort the endpoints
+# One lowess curve per region, drawn between its 10th and 90th percentiles,
+# where the data are dense
 plot_curves_by_region <- function(x_name, x_label) {
   plot(NULL, xlim = quantile(train[[x_name]], c(0.02, 0.98)), ylim = c(5, 16),
        xlab = x_label, ylab = "Thousand kWh", main = x_label)
@@ -227,7 +214,7 @@ corrplot(predictor_cor, method = "color", type = "lower", diag = FALSE,
 
 
 ## ---- eda-extra ----
-# Extra exploratory checks kept in the script and omitted from the report
+# Checks not shown in the report
 print(round(cor(train[numeric_vars]), 2))
 print(round(tapply(train$KWH, train$WINDOWS, mean)))
 print(round(tapply(train$KWH, train$MONEYPY, mean)))
@@ -237,27 +224,20 @@ print(round(tapply(train$KWH, train$TOTROOMS, mean)))
 print(round(tapply(train$KWH, train$NHSLDMEM, mean)))
 print(round(tapply(train$KWH, train$NO_HEAT_CTRL, mean)))
 print(round(tapply(train$KWH, list(train$REGIONC, train$TYPEHUQ), mean)))
-# Within-region correlations between KWH and heating/cooling degree days
+# Correlation of KWH with degree days within each region
 print(round(sapply(split(train, train$REGIONC), function(d)
   c(CDD65 = cor(d$KWH, d$CDD65), HDD65 = cor(d$KWH, d$HDD65))), 2))
 
 
-## ---- section-validation-design ----
-# =============================================================================
-# 2. VALIDATION DESIGN
-# =============================================================================
-
 ## ---- validation-design ----
-# Split training data: 80% for CV fitting/tuning, 20% held untouched
-# until the final validation check
+# 80% for fitting and CV; 20% held out for the final check only
 set.seed(seed)
 n <- nrow(train)
 valid_rows <- sample(n, round(0.2 * n))
 train_part <- train[-valid_rows, ]
 valid_part <- train[valid_rows, ]
 
-# Shared 10-fold CV split: using identical folds removes split noise
-# so models can be compared fold by fold
+# One set of 10 folds for every model, so models are compared fold by fold
 K <- 10
 set.seed(seed)
 fold_id <- sample(rep(1:K, length.out = nrow(train_part)))
@@ -268,17 +248,16 @@ rmse <- function(observed, predicted) {
   sqrt(mean((observed - predicted)^2))
 }
 
-# Back-transform sqrt(KWH) predictions to kWh. Simply squaring gives a
-# downward bias because E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); adding the
-# fitted model's mean squared residual corrects this bias.
+# Squaring a sqrt(KWH) prediction is biased down, because
+# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); the mean squared residual adds it back
 sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
   pred_sqrt^2 + mean(resid_sqrt^2)
 }
 
 
 ## ---- cv-function ----
-# Predict in kWh from an lm fitted on raw, sqrt or log KWH.
-# For log(KWH), multiplying by mean(exp(resid)) applies the smearing correction.
+# kWh predictions from an lm on raw, sqrt or log KWH; the log scale uses the
+# smearing correction mean(exp(resid))
 lm_pred_kwh <- function(fit, new_data, response, correct = TRUE) {
   pred <- predict(fit, newdata = new_data)
   if (response == "sqrt") {
@@ -290,9 +269,8 @@ lm_pred_kwh <- function(fit, new_data, response, correct = TRUE) {
   pred
 }
 
-# Reusable K-fold CV wrapper for lm(); always returns fold RMSEs in kWh.
-# scored_up_to caps KWH for held-out scoring (fitting always uses all rows)
-# to check sensitivity to the largest consumers.
+# Fold RMSEs in kWh for an lm. scored_up_to leaves larger consumers out of
+# the scoring only; fitting always uses all rows
 response_text <- c(raw = "KWH", sqrt = "sqrt(KWH)", log = "log(KWH)")
 
 cv_lm <- function(predictors, response = "sqrt", correct = TRUE,
@@ -310,8 +288,7 @@ cv_lm <- function(predictors, response = "sqrt", correct = TRUE,
   fold_rmse
 }
 
-# Out-of-fold kWh predictions for a sqrt(KWH) linear model (each fold
-# predicted from a fit excluding that fold)
+# Out-of-fold kWh predictions of a sqrt(KWH) linear model
 out_of_fold_kwh <- function(predictors) {
   model_formula <- as.formula(paste("sqrt(KWH) ~", predictors))
   pred <- rep(NA, nrow(train_part))
@@ -322,29 +299,24 @@ out_of_fold_kwh <- function(predictors) {
   pred
 }
 
-# Container storing the K fold RMSEs of every candidate model
+# Fold RMSEs of every candidate model
 cv_results <- list()
 
 
-## ---- section-linear-models ----
-# =============================================================================
-# 3. LINEAR MODELS, RESPONSE SCALE AND OUTLIERS
-# =============================================================================
-
 ## ---- baseline ----
-# Additive linear specification with all predictors
+# All predictors, additive
 main_effects <- "TOTSQFT_EN + TOTROOMS + WINDOWS + HDD65 + CDD65 + NHSLDMEM +
                  NUMFRIG + TEMPHOME + MONEYPY + EDUCATION + TYPEHUQ + REGIONC +
                  NO_HEAT_CTRL"
 
-# Null benchmark: predict the training-fold mean KWH for every household
+# Benchmark: the training-fold mean of KWH
 cv_results[["Mean of KWH"]] <- sapply(1:K, function(j)
   rmse(train_part$KWH[fold_id == j], mean(train_part$KWH[fold_id != j])))
 
 lm_raw <- lm(as.formula(paste("KWH ~", main_effects)), data = train_part)
 print(summary(lm_raw))
-# car::vif() returns generalised VIFs because of the factors; squaring
-# GVIF^(1/(2*Df)) gives a value comparable with the VIF of a 1-df term
+# vif() returns generalised VIFs because of the factors; GVIF^(1/(2*Df))
+# squared is comparable with an ordinary VIF
 vif_table <- vif(lm_raw)
 comparable_vif <- vif_table[, "GVIF^(1/(2*Df))"]^2
 print(round(vif_table, 2))
@@ -352,8 +324,8 @@ print(round(comparable_vif, 2))
 
 
 ## ---- response-scale ----
-# Compare raw, sqrt and log response scales (Week 5) with and without the
-# back-transformation correction, evaluated on the same folds in kWh
+# Raw, sqrt and log response (Week 5), with and without the back-transform
+# correction, scored in kWh on the same folds
 cv_results[["Linear, raw KWH"]]  <- cv_lm(main_effects, "raw")
 cv_results[["Linear, sqrt KWH"]] <- cv_lm(main_effects, "sqrt")
 cv_results[["Linear, log KWH"]]  <- cv_lm(main_effects, "log")
@@ -378,8 +350,8 @@ scale_table <- data.frame(
 names(scale_table)[3:5] <- c("Gain", "SE_gain", "Folds_better")
 print(round(scale_table, 1))
 
-# Repeat the comparison excluding the largest consumers from held-out scoring
-# (models are still fitted on all rows) to test dependence on extreme homes
+# Same comparison scored without the largest consumers (still fitted on
+# all rows)
 extreme_kwh <- 60000
 n_extreme <- sum(train_part$KWH > extreme_kwh)
 cv_raw_no_extremes <- cv_lm(main_effects, "raw", scored_up_to = extreme_kwh)
@@ -394,7 +366,7 @@ scale_without_extremes <- rbind("Square root" = gain_without_extremes("sqrt"),
 print(n_extreme)
 print(round(scale_without_extremes, 1))
 
-# Correlation between the log-vs-sqrt RMSE gap and each fold's maximum KWH
+# Does the log-vs-sqrt gap follow the largest home in each fold?
 largest_in_fold <- tapply(train_part$KWH, fold_id, max)
 print(cor(cv_results[["Linear, log KWH"]] - cv_results[["Linear, sqrt KWH"]],
           largest_in_fold))
@@ -404,7 +376,7 @@ print(cor(cv_results[["Linear, log KWH"]] - cv_results[["Linear, sqrt KWH"]],
 lm_sqrt <- lm(as.formula(paste("sqrt(KWH) ~", main_effects)), data = train_part)
 lm_log  <- lm(as.formula(paste("log(KWH) ~",  main_effects)), data = train_part)
 
-# Check homoskedasticity (Breusch-Pagan) and residual skewness across scales
+# Breusch-Pagan statistic and residual skewness on each scale
 scale_diagnostics <- data.frame(
   BP_statistic = c(bptest(lm_raw)$statistic, bptest(lm_sqrt)$statistic,
                    bptest(lm_log)$statistic),
@@ -434,15 +406,14 @@ qqline(resid(lm_sqrt), col = "red")
 
 
 ## ---- outliers ----
-# Test whether trimming extreme households helps out-of-sample accuracy.
-# Each filter is computed strictly inside the training fold (no leakage), while
-# RMSE is scored on the full held-out fold because test data are not trimmed.
+# Does trimming extreme homes help? Each rule is applied inside the training
+# fold only; scoring uses the full held-out fold, as test data are not trimmed
 studentized <- rstudent(lm_sqrt)
 leverage_limit <- 2 * length(coef(lm_sqrt)) / nrow(train_part)
 print(c(above_3 = sum(abs(studentized) > 3),
         leverage_rule = sum(hatvalues(lm_sqrt) > leverage_limit)))
 
-# Compute studentized residuals on the fitted square-root scale
+# Each rule returns the rows to keep
 keep_under_40k <- function(d) d$KWH <= 40000
 keep_rstudent <- function(d) {
   abs(rstudent(lm(as.formula(paste("sqrt(KWH) ~", main_effects)),
@@ -482,8 +453,7 @@ print(round(outlier_table, 1))
 
 
 ## ---- variable-forms ----
-# Check one-at-a-time functional forms on the sqrt scale: factors or splines
-# for ordered codes, capped NUMFRIG, and nonlinear terms for size and climate
+# One term changed at a time, on the sqrt scale
 replace_term <- function(old_term, new_term) {
   sub(old_term, new_term, main_effects, fixed = TRUE)
 }
@@ -506,7 +476,7 @@ alternative_forms <- c(
 )
 form_results <- lapply(alternative_forms, cv_lm)
 
-# Paired fold-by-fold differences against a reference model (negative = better)
+# Paired fold-by-fold differences from a reference model (negative = better)
 difference_table <- function(results, reference) {
   differences <- sapply(results, function(fold_rmse) fold_rmse - reference)
   data.frame(CV_RMSE    = sapply(results, mean),
@@ -518,8 +488,8 @@ print(round(form_table, 1))
 
 
 ## ---- climate-by-region ----
-# EDA showed degree-day curves differ by region; test linear, quadratic and
-# natural spline interactions with REGIONC while keeping other terms linear
+# Degree days by region as straight lines, quadratics and natural splines;
+# the other terms stay linear
 linear_part <- "TOTSQFT_EN + TOTROOMS + WINDOWS + NHSLDMEM + NUMFRIG +
                 TEMPHOME + MONEYPY + EDUCATION + TYPEHUQ + NO_HEAT_CTRL"
 
@@ -541,13 +511,13 @@ climate_curves <- paste(linear_part, "+",
 cv_results[["Linear + climate curves by region"]] <-
   climate_results[["Splines df 3 by region"]]
 
-# Nested F test comparing plain sqrt linear model vs region-specific splines
+# Nested F test: plain sqrt linear model vs regional splines
 fit_climate_curves <- lm(as.formula(paste("sqrt(KWH) ~", climate_curves)),
                          data = train_part)
 print(anova(lm_sqrt, fit_climate_curves))
 
-# Test interacting each dwelling-size measure with both degree-day variables
-# on top of the regional climate curves
+# Each size measure by both degree-day variables, on top of the regional
+# curves
 size_by_climate <- c(
   "Rooms by degree days"      = "TOTROOMS:CDD65 + TOTROOMS:HDD65",
   "Floor area by degree days" = "TOTSQFT_EN:CDD65 + TOTSQFT_EN:HDD65",
@@ -562,8 +532,8 @@ size_table$Folds_better <- sapply(size_results, function(fold_rmse)
   sum(fold_rmse < cv_results[["Linear + climate curves by region"]]))
 print(round(size_table, 1))
 
-# Compare rooms vs floor area by paired CV difference, then score both gains
-# without the largest consumers (as done for the response scale)
+# Rooms vs floor area: paired difference, then both gains scored without
+# the largest consumers
 rooms_vs_floor_area <- size_results[["Floor area by degree days"]] -
   size_results[["Rooms by degree days"]]
 print(c(Difference = mean(rooms_vs_floor_area),
@@ -577,7 +547,7 @@ size_without_extremes <- t(sapply(size_predictors[1:2], function(predictors) {
 }))
 print(round(size_without_extremes, 1))
 
-# Chosen specification: regional climate curves plus rooms by degree days
+# Chosen: regional climate curves plus rooms by degree days
 chosen_name <- "Climate curves + rooms by climate"
 chosen_predictors <- size_predictors[["Rooms by degree days"]]
 cv_results[[chosen_name]] <- size_results[["Rooms by degree days"]]
@@ -585,8 +555,8 @@ fit_chosen <- lm(as.formula(paste("sqrt(KWH) ~", chosen_predictors)),
                  data = train_part)
 print(anova(fit_climate_curves, fit_chosen))
 
-# Check whether further domain-plausible interactions improve on the chosen
-# specification; Extra_terms counts the coefficients each one adds
+# Further interactions on top of the chosen model; Extra_terms is the
+# number of coefficients each adds
 extra_interactions <- c(
   "Floor area curve by housing type" = sub(
     "TOTSQFT_EN", "ns(TOTSQFT_EN, 4) * TYPEHUQ", chosen_predictors,
@@ -610,14 +580,9 @@ interaction_table$Extra_terms <-
 print(round(interaction_table, 1))
 
 
-## ---- section-model-selection-and-regularisation ----
-# =============================================================================
-# 4. SUBSET SELECTION AND REGULARISATION
-# =============================================================================
-
 ## ---- stepwise ----
-# Forward and backward stepwise selection by RSS (Lab 8). Selection is repeated
-# inside each CV fold so the held-out fold never influences which terms enter.
+# Forward and backward stepwise by RSS (Lab 8), repeated inside each fold so
+# the held-out fold never influences which terms enter
 candidate_terms <- c("TOTSQFT_EN", "TOTROOMS", "WINDOWS", "HDD65", "CDD65",
                      "NHSLDMEM", "NUMFRIG", "TEMPHOME", "MONEYPY", "EDUCATION",
                      "TYPEHUQ", "REGIONC", "NO_HEAT_CTRL")
@@ -634,7 +599,7 @@ rss_of <- function(terms, data) {
 forward_selection <- function(data) {
   selected <- character(0)
   path <- vector("list", p + 1)
-  path[[1]] <- selected                      # intercept-only model (k = 0)
+  path[[1]] <- selected                      # k = 0: intercept only
   for (k in 1:p) {
     remaining <- setdiff(candidate_terms, selected)
     rss <- sapply(remaining, function(term) rss_of(c(selected, term), data))
@@ -647,7 +612,7 @@ forward_selection <- function(data) {
 backward_selection <- function(data) {
   current <- candidate_terms
   path <- vector("list", p + 1)
-  path[[p + 1]] <- current                   # full model (k = p)
+  path[[p + 1]] <- current                   # k = p: all terms
   for (k in p:1) {
     rss <- sapply(current, function(term) rss_of(setdiff(current, term), data))
     current <- setdiff(current, names(which.min(rss)))
@@ -683,14 +648,14 @@ cv_results[["Forward stepwise"]]  <- forward_fold_rmse[, best_forward_size + 1]
 cv_results[["Backward stepwise"]] <-
   backward_fold_rmse[, best_backward_size + 1]
 
-# Forward entry order on the full training part (for reporting)
+# Entry order on the whole training part, for the report
 forward_order <- forward_selection(train_part)[[p + 1]]
 print(forward_order)
 
 
 ## ---- regularisation ----
-# Ridge (alpha = 0), elastic net (0.5) and lasso (1) on sqrt(KWH), evaluated
-# first on main effects and then on all pairwise interactions
+# Ridge (alpha = 0), elastic net (0.5) and lasso (1) on sqrt(KWH): main
+# effects, then all pairwise interactions
 x_main  <- model.matrix(as.formula(paste("KWH ~", main_effects)),
                         train_part)[, -1]
 x_inter <- model.matrix(as.formula(paste("KWH ~ (", main_effects, ")^2")),
@@ -698,9 +663,8 @@ x_inter <- model.matrix(as.formula(paste("KWH ~ (", main_effects, ")^2")),
 y_sqrt  <- sqrt(train_part$KWH)
 lambda_grid <- 10^seq(2, -4, length.out = 70)
 
-# Tune lambda with cv.glmnet on the shared folds (Lab 9), then score the
-# selected lambda in kWh with the sqrt correction (fit each fold along the
-# full lambda path, as glmnet recommends, and predict at lambda.min)
+# Lambda by cv.glmnet on the shared folds (Lab 9); each fold is then fitted
+# along the lambda path and scored in kWh at lambda.min
 cv_glmnet_kwh <- function(x, alpha) {
   cv_fit <- cv.glmnet(x, y_sqrt, alpha = alpha, lambda = lambda_grid,
                       foldid = fold_id)
@@ -746,13 +710,8 @@ regularisation_table <- data.frame(
 print(regularisation_table)
 
 
-## ---- section-non-linear-models ----
-# =============================================================================
-# 5. GENERALISED ADDITIVE MODEL
-# =============================================================================
-
 ## ---- gam ----
-# Additive GAM with smoothing splines on continuous predictors (Lab 10)
+# Smoothing splines on the continuous predictors (Lab 10)
 gam_formula <- sqrt(KWH) ~ s(TOTSQFT_EN, 4) + s(HDD65, 4) + s(CDD65, 4) +
   s(NHSLDMEM, 3) + s(MONEYPY, 3) + s(TOTROOMS, 3) + s(TEMPHOME, 3) +
   WINDOWS + NUMFRIG + EDUCATION + TYPEHUQ + REGIONC + NO_HEAT_CTRL
@@ -768,21 +727,16 @@ for (j in 1:K) {
 cv_results[["GAM, additive"]] <- gam_fold_rmse
 
 
-## ---- section-tree-based-methods ----
-# =============================================================================
-# 6. TREE-BASED METHODS
-# =============================================================================
-
 ## ---- tree-data ----
-# Store sqrt(KWH) as an explicit response column for tree/forest/gbm formulas
+# sqrt(KWH) as a response column for the tree, forest and gbm formulas
 tree_part <- train_part
 tree_part$SQRT_KWH <- sqrt(tree_part$KWH)
 tree_part$KWH <- NULL
 
 
 ## ---- tree ----
-# Grow a deep regression tree inside each fold (several hundred leaves, so
-# every candidate size exists in every fold) and prune to candidate sizes
+# A deep tree per fold (several hundred leaves, so every candidate size
+# exists), pruned to each candidate size
 tree_sizes <- c(3, 5, 8, 12, 20, 40, 80, 120, 160)
 tree_fold_rmse <- matrix(NA, K, length(tree_sizes))
 for (j in 1:K) {
@@ -807,8 +761,8 @@ cv_results[["Pruned regression tree"]] <- tree_fold_rmse[, best_tree_column]
 
 
 ## ---- random-forest ----
-# Tune mtry (predictors sampled per split; mtry = 13 is bagging) via OOB error
-# in kWh. fit$predicted stores out-of-bag predictions on the sqrt scale.
+# mtry by out-of-bag error in kWh (mtry = 13 is bagging); fit$predicted
+# holds the out-of-bag predictions on the sqrt scale
 n_trees_forest <- 300
 mtry_values <- c(2, 3, 4, 6, 13)
 oob_rmse <- rep(NA, length(mtry_values))
@@ -823,9 +777,8 @@ forest_table <- data.frame(mtry = mtry_values, OOB_RMSE = oob_rmse)
 print(round(forest_table))
 best_mtry <- mtry_values[which.min(oob_rmse)]
 
-# Evaluate the selected mtry on the shared 10 folds. Use OOB residuals for the
-# back-transform correction because forests fit training rows almost perfectly
-# (the regression tree and boosting use training residuals).
+# Chosen mtry on the shared folds. The back-transform uses out-of-bag
+# residuals, because a forest fits its training rows almost perfectly
 forest_fold_rmse <- rep(NA, K)
 for (j in 1:K) {
   fit_data <- tree_part[fold_id != j, ]
@@ -842,8 +795,8 @@ cv_results[["Random forest"]] <- forest_fold_rmse
 
 
 ## ---- boosting ----
-# Tune interaction depth (1, 2, 4) and tree count (50..1500) at shrinkage 0.05
-# on the shared folds; n.cores = 1 keeps results deterministic
+# Depth (1, 2, 4) and number of trees (50 to 1500) at shrinkage 0.05, on the
+# shared folds; n.cores = 1 keeps results reproducible
 tree_counts <- seq(50, 1500, by = 50)
 depths <- c(1, 2, 4)
 boosting_fold_rmse <- array(NA, c(K, length(depths), length(tree_counts)))
@@ -879,11 +832,6 @@ best_depth <- depths[which.min(boosting_table$CV_RMSE)]
 best_trees <- boosting_table$Best_trees[which.min(boosting_table$CV_RMSE)]
 
 
-## ---- section-comparison-and-choice-of-the-final-model ----
-# =============================================================================
-# 7. MODEL COMPARISON, VALIDATION AND DIAGNOSTICS
-# =============================================================================
-
 ## ---- comparison ----
 fold_matrix <- do.call(rbind, cv_results)                 # rows = models
 difference_from_chosen <- sweep(fold_matrix, 2, cv_results[[chosen_name]])
@@ -896,17 +844,19 @@ comparison <- data.frame(
 comparison <- comparison[order(comparison$CV_RMSE), ]
 print(round(comparison, 1))
 
-# Decision rule: keep the simpler interpretable model unless a more complex one
-# lowers CV RMSE by more than one SE of the paired fold-by-fold difference and
-# by enough to justify the added complexity
+# Rule: keep the simpler model unless a more complex one lowers CV RMSE by
+# more than one SE of the paired difference and by at least min_gain (0.5%)
+min_gain <- 0.005 * comparison[chosen_name, "CV_RMSE"]
+print(min_gain)
 better_than_chosen <- rownames(comparison)[
-  comparison$Difference < 0 & abs(comparison$Difference) > comparison$SE_diff]
+  comparison$Difference < 0 & abs(comparison$Difference) > comparison$SE_diff &
+    abs(comparison$Difference) >= min_gain]
 print(better_than_chosen)
 
 
 ## ---- validation-check ----
-# Single check on the untouched 20% validation set for the benchmark, plain
-# sqrt linear model, regional climate curves, chosen model and best boosting
+# Held-out 20%: benchmark, sqrt linear model, regional curves, chosen model
+# and best boosting
 fit_linear <- lm_sqrt
 set.seed(seed)
 fit_boosting <- gbm(SQRT_KWH ~ ., data = tree_part, distribution = "gaussian",
@@ -944,15 +894,30 @@ valid_r2 <- 1 - sum((valid_part$KWH - valid_pred_chosen)^2) /
   sum((valid_part$KWH - mean(valid_part$KWH))^2)
 print(valid_r2)
 
-# Extreme consumers in each part: explains why every model scores a lower
-# RMSE on the validation part than in CV
+# Extreme consumers in each part: why validation RMSE is below CV RMSE
 extreme_counts <- c(Training_part   = sum(train_part$KWH > extreme_kwh),
                     Validation_part = sum(valid_part$KWH > extreme_kwh))
 print(extreme_counts)
 
 
+## ---- validation-bootstrap ----
+# Paired bootstrap: resample validation homes and recompute each RMSE gap
+# to the chosen model on the same rows
+n_valid_bootstrap <- 1000
+set.seed(seed)
+valid_gaps <- replicate(n_valid_bootstrap, {
+  rows <- sample(nrow(valid_part), replace = TRUE)
+  observed <- valid_part$KWH[rows]
+  chosen_rmse <- rmse(observed, valid_pred_chosen[rows])
+  c(Boosting = rmse(observed, valid_pred_boosting[rows]) - chosen_rmse,
+    Curves   = rmse(observed, valid_pred_curves[rows]) - chosen_rmse)
+})
+valid_gap_interval <- t(apply(valid_gaps, 1, quantile, c(0.025, 0.975)))
+print(round(valid_gap_interval))
+
+
 ## ---- diagnostics ----
-# Residual checks on the training part for the chosen model
+# Residual checks for the chosen model on the training part
 chosen_diagnostics <- c(
   BP_statistic      = unname(bptest(fit_chosen)$statistic),
   BP_df             = unname(bptest(fit_chosen)$parameter),
@@ -963,7 +928,7 @@ chosen_diagnostics <- c(
 )
 print(round(chosen_diagnostics, 3))
 
-# Check for systematic bias across regions and housing types on validation data
+# Bias by region and housing type on the validation part
 valid_error <- valid_part$KWH - valid_pred_chosen
 error_by_region <- data.frame(
   Mean_error = tapply(valid_error, valid_part$REGIONC, mean),
@@ -974,9 +939,9 @@ error_by_type <- data.frame(
 print(round(error_by_region))
 print(round(error_by_type))
 
-# Repeat the housing-type bias check on out-of-fold predictions across the
-# full training part (4x larger groups). Mean_sq_resid shows why types with
-# lower residual variance are over-predicted by the common sqrt_to_kwh() shift.
+# Same check by housing type on out-of-fold predictions (4x more homes).
+# Mean_sq_resid shows why types with lower residual variance are
+# over-predicted by the single sqrt_to_kwh() correction
 out_of_fold_error <- train_part$KWH - out_of_fold_kwh(chosen_predictors)
 standard_error <- function(e) sd(e) / sqrt(length(e))
 bias_by_type <- data.frame(
@@ -988,7 +953,7 @@ bias_by_type <- data.frame(
 print(round(bias_by_type, 1))
 print(mean(resid(fit_chosen)^2))
 
-# Paired CV check: test a separate variance correction per housing type
+# Would a separate correction per housing type help?
 type_correction_rmse <- rep(NA, K)
 for (j in 1:K) {
   fit_data <- train_part[fold_id != j, ]
@@ -1023,13 +988,8 @@ plot(valid_pred_chosen / 1000, valid_part$KWH / 1000, pch = 16, cex = 0.4,
 abline(0, 1, col = "red", lwd = 2)
 
 
-## ---- section-final-model-and-prediction ----
-# =============================================================================
-# 8. FINAL MODEL, PREDICTIONS AND INTERPRETATION
-# =============================================================================
-
 ## ---- final-model ----
-# Refit the chosen model on all training households
+# Chosen model refitted on all training households
 final_formula <- sqrt(KWH) ~ TOTSQFT_EN + TOTROOMS + WINDOWS +
   NHSLDMEM + NUMFRIG + TEMPHOME + MONEYPY + EDUCATION + TYPEHUQ +
   NO_HEAT_CTRL + ns(HDD65, 3) * REGIONC + ns(CDD65, 3) * REGIONC +
@@ -1037,7 +997,7 @@ final_formula <- sqrt(KWH) ~ TOTSQFT_EN + TOTROOMS + WINDOWS +
 
 final_model <- lm(final_formula, data = train)
 
-# Predict test-set consumption in kWh with the back-transform correction
+# Test-set predictions in kWh
 predict_kwh <- function(new_data) {
   pred_sqrt <- predict(final_model, newdata = new_data)
   as.numeric(sqrt_to_kwh(pred_sqrt, resid(final_model)))
@@ -1046,11 +1006,11 @@ test_pred <- predict_kwh(test)
 
 
 ## ---- write-submission ----
-# Verify that the explicit final_formula matches the CV-selected specification
+# final_formula must match the specification selected by CV
 stopifnot(setequal(attr(terms(final_formula), "term.labels"),
                    attr(terms(formula(fit_chosen)), "term.labels")))
 
-# Verify columns, row order and valid predictions before writing submission
+# Columns, row order and values are checked before writing
 submission <- data.frame(ID = test_id, KWH = test_pred)
 stopifnot(identical(names(submission), names(sample_sub)),
           identical(submission$ID, sample_sub$ID),
@@ -1062,7 +1022,7 @@ write.csv(submission, "submission.csv", row.names = FALSE)
 print(summary(final_model)$r.squared)
 print(summary(submission$KWH))
 
-# Extract estimates, SEs and p-values outside the regional climate curves
+# Estimates, SEs and p-values outside the regional climate curves
 reported_terms <- c("TOTSQFT_EN", "TOTROOMS", "WINDOWS", "NHSLDMEM", "NUMFRIG",
                     "TEMPHOME", "MONEYPY", "EDUCATION", "TYPEHUQMobile",
                     "TYPEHUQAttached", "TYPEHUQApt 2-4", "TYPEHUQApt 5+",
@@ -1071,8 +1031,8 @@ coefficient_table <- as.data.frame(
   summary(final_model)$coefficients[reported_terms, c(1, 2, 4)])
 names(coefficient_table) <- c("Estimate", "SE", "P_value")
 
-# Compute bootstrap SEs (Week 7) because residual variance is non-constant:
-# refit on households resampled with replacement and take each coefficient's SD
+# Bootstrap SEs (Week 7), since residual variance is not constant: refit on
+# resampled households and take each coefficient's SD
 n_bootstrap <- 400
 set.seed(seed)
 bootstrap_coefficients <- replicate(n_bootstrap, {
@@ -1087,9 +1047,8 @@ print(range(coefficient_table$Bootstrap_SE / coefficient_table$SE))
 
 
 ## ---- effects ----
-# Translate sqrt-scale coefficients into annual kWh effects around a reference
-# household (detached house in the South, South's median degree days, and
-# training-set medians for all other numeric predictors)
+# kWh effects around a reference home: detached, South, South's median
+# degree days, training medians for the other numeric predictors
 reference <- data.frame(
   TOTSQFT_EN = median(train$TOTSQFT_EN), TOTROOMS = median(train$TOTROOMS),
   WINDOWS = median(train$WINDOWS), NHSLDMEM = median(train$NHSLDMEM),
@@ -1103,7 +1062,7 @@ reference <- data.frame(
 )
 reference_kwh <- predict_kwh(reference)
 
-# Predicted kWh difference when changing variables in 'from' to 'to' (lists)
+# Predicted kWh change when the variables in 'from' move to 'to'
 effect_of <- function(from, to, home = reference) {
   low <- home
   high <- home
@@ -1115,8 +1074,8 @@ effect_of <- function(from, to, home = reference) {
 }
 housing <- function(type) factor(type, levels = levels(train$TYPEHUQ))
 
-# Move each numeric predictor from its 1st to 3rd training quartile so
-# effects are comparable across variables
+# Numeric predictors move from first to third quartile, so effects are
+# comparable
 quartile_labels <- c(TOTSQFT_EN = "Floor area (sq ft)", TOTROOMS = "Rooms",
                      WINDOWS = "Windows (band)", NHSLDMEM = "Household members",
                      NUMFRIG = "Refrigerators", TEMPHOME = "Thermostat (F)",
@@ -1149,13 +1108,13 @@ effects_table <- data.frame(
 print(reference_kwh)
 print(data.frame(effects_table$Change, round(effects_table$Effect_kWh)))
 
-# Joint size effect: move floor area, rooms and windows from Q1 to Q3 together
+# Floor area, rooms and windows moved together
 size_variables <- c("TOTSQFT_EN", "TOTROOMS", "WINDOWS")
 joint_size_effect <- effect_of(first_quartile[size_variables],
                                third_quartile[size_variables])
 print(round(joint_size_effect))
 
-# Reference home evaluated at each region's median degree days
+# Reference home at each region's median degree days
 regional_home <- function(region) {
   home <- reference
   home$REGIONC <- factor(region, levels = levels(train$REGIONC))
@@ -1167,8 +1126,8 @@ region_effect <- sapply(levels(train$REGIONC), function(region)
   predict_kwh(regional_home(region)))
 print(round(region_effect))
 
-# Effect of the Q1-to-Q3 room increase for the reference home (region kept
-# at South) placed at each region's median degree days
+# First-to-third-quartile room effect at each region's median degree days
+# (region kept at South)
 rooms_effect_by_climate <- sapply(levels(train$REGIONC), function(region) {
   home <- reference
   home$HDD65 <- median(train$HDD65[train$REGIONC == region])
@@ -1178,8 +1137,8 @@ rooms_effect_by_climate <- sapply(levels(train$REGIONC), function(region) {
 })
 print(round(rooms_effect_by_climate))
 
-# Room-count slope on sqrt(KWH) at each home's degree days (the main term
-# alone gives the slope when HDD65 = CDD65 = 0)
+# Room slope on sqrt(KWH) at each home's degree days; the main term alone
+# is the slope at HDD65 = CDD65 = 0
 rooms_slope <- coef(final_model)["TOTROOMS"] +
   coef(final_model)["TOTROOMS:CDD65"] * train$CDD65 +
   coef(final_model)["TOTROOMS:HDD65"] * train$HDD65
@@ -1189,7 +1148,7 @@ print(share_negative_rooms_slope)
 print(table(train$REGIONC[rooms_slope < 0]))
 print(sapply(train[rooms_slope < 0, c("CDD65", "HDD65")], median))
 
-# Isolate regional difference at identical degree days (3,000 HDD, 2,000 CDD)
+# Region difference at identical degree days (3,000 HDD, 2,000 CDD)
 same_climate <- reference[c(1, 1), ]
 same_climate$HDD65 <- 3000
 same_climate$CDD65 <- 2000
@@ -1200,10 +1159,9 @@ print(round(same_climate_kwh))
 
 
 ## ---- fig-effects ----
-# Plot predicted consumption across each region's 10th-90th percentile of CDD65.
-# Because HDD65 and CDD65 are strongly negatively correlated (-0.80), each CDD65
-# value is paired with its typical regional HDD65 via lowess rather than held
-# at an unrealistic fixed value.
+# Predicted consumption over each region's 10th-90th percentile of CDD65.
+# HDD65 and CDD65 are strongly correlated (-0.80), so each CDD65 value is
+# paired with its typical regional HDD65 (lowess), not with a fixed value
 par(mar = c(4.5, 4.5, 1, 1))
 plot(NULL, xlim = c(0, 4600), ylim = c(6, 16), yaxt = "n",
      xlab = "Cooling degree days", ylab = "Predicted thousand kWh")
