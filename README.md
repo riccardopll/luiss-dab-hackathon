@@ -400,6 +400,10 @@ transparent.
 
 ### 4.5. Non-linear and tree-based models
 
+Every model in this section is fitted to `sqrt(KWH)` and converted back
+to kWh as in Section 4.2, so its error is directly comparable with the
+linear models.
+
 - **GAM.** Fitting smoothing splines to seven numeric predictors (the
   other terms enter linearly) yields 5,472 kWh: curvature helps over the
   linear model, but a purely additive GAM cannot capture climate curves
@@ -445,6 +449,9 @@ Rather than picking purely by raw RMSE, we follow a parsimony rule:
 **keep the simpler, interpretable model unless a more complex
 alternative lowers CV RMSE by more than one standard error of the paired
 fold-by-fold difference and by at least 0.5% of RMSE (about 27 kWh).**
+The first condition checks that the gain is distinguishable from
+fold-to-fold noise; the second that it is large enough, against a
+typical error of about 5,400 kWh, to justify the extra complexity.
 
 - Region-specific climate curves beat the plain square-root linear model
   by 84 kWh (SE 13), and rooms by degree days saves another 38 kWh
@@ -458,9 +465,10 @@ fold-by-fold difference and by at least 0.5% of RMSE (about 27 kWh).**
 
 We therefore select the **linear model with climate curves by region and
 rooms by degree days**. It predicts at least as well as boosting while
-remaining an ordinary linear regression whose individual effects can be
-read directly, whereas boosting offers only variable-importance rankings
-and average partial-dependence curves.
+remaining an ordinary linear regression with an explicit formula, from
+which the effect of each predictor in kWh can be computed (Section 5),
+whereas boosting offers only variable-importance rankings and average
+partial-dependence curves.
 
 **Table 6:** Final check on the held-out 20% validation set
 
@@ -627,6 +635,9 @@ coolest to the hottest areas of each region (pairing each cooling
 degree-day level with its typical regional heating degree days).
 
 ## 6. Conclusions
+
+We set out to predict annual household electricity consumption from
+twelve predictors and to identify what drives it.
 
 **Prediction.** The chosen regression achieves a 10-fold CV RMSE of
 5,386 kWh and a validation RMSE of 5,136 kWh, a clear improvement over

@@ -453,6 +453,9 @@ climate interactions and is far less transparent.
 ```{r boosting, include=FALSE, cache=TRUE}
 ```
 
+Every model in this section is fitted to `sqrt(KWH)` and converted back to kWh
+as in Section 4.2, so its error is directly comparable with the linear models.
+
 - **GAM.** Fitting smoothing splines to seven numeric predictors (the other
   terms enter linearly) yields
   `r fmt(mean(cv_results[["GAM, additive"]]))` kWh: curvature helps over the
@@ -501,7 +504,11 @@ report_table(comparison[shown_models, ], digits = 0,
 Rather than picking purely by raw RMSE, we follow a parsimony rule: \textbf{keep
 the simpler, interpretable model unless a more complex alternative lowers CV
 RMSE by more than one standard error of the paired fold-by-fold difference and
-by at least 0.5\% of RMSE (about `r fmt(min_gain)` kWh).}
+by at least 0.5\% of RMSE (about `r fmt(min_gain)` kWh).} The first condition
+checks that the gain is distinguishable from fold-to-fold noise; the second
+that it is large enough, against a typical error of about
+`r fmt(round(comparison[chosen_name, "CV_RMSE"], -2))` kWh, to justify the
+extra complexity.
 \end{minipage}
 
 - Region-specific climate curves beat the plain square-root linear model by
@@ -524,9 +531,9 @@ by at least 0.5\% of RMSE (about `r fmt(min_gain)` kWh).}
 
 We therefore select the **linear model with climate curves by region and rooms
 by degree days**. It predicts at least as well as boosting while remaining an
-ordinary linear regression whose individual effects can be read directly,
-whereas boosting offers only variable-importance rankings and average
-partial-dependence curves.
+ordinary linear regression with an explicit formula, from which the effect of
+each predictor in kWh can be computed (Section 5), whereas boosting offers only
+variable-importance rankings and average partial-dependence curves.
 
 ```{r validation-check, include=FALSE, cache=TRUE}
 ```
@@ -706,6 +713,9 @@ trend. Region also matters well beyond local weather: at identical degree days
 \end{minipage}
 
 # Conclusions
+
+We set out to predict annual household electricity consumption from twelve
+predictors and to identify what drives it.
 
 **Prediction.** The chosen regression achieves a 10-fold CV RMSE of
 `r fmt(comparison[chosen_name, "CV_RMSE"])` kWh and a validation RMSE of
