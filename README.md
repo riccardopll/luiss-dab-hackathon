@@ -87,38 +87,36 @@ and apply the exact same `prepare_data()` function to both sets so
 factor levels match.
 
 ``` r
-# Shared preprocessing function so train and test use identical coding
+# Same coding for train and test
 housing_labels <- c("Detached", "Mobile", "Attached", "Apt 2-4",
                     "Apt 5+")
 
 prepare_data <- function(data, typical_temp) {
-  # TYPEHUQ codes 1-5 are dwelling categories, not numbers.
-  # Set single-family detached (code 2, 67% of homes) as the baseline.
+  # Housing type is a category; detached (code 2, 67% of homes) is the baseline
   data$TYPEHUQ <- factor(data$TYPEHUQ, levels = c(2, 1, 3, 4, 5),
                          labels = housing_labels)
-  # Convert region to factor with South (largest group) as baseline
+  # South (largest region) is the baseline
   data$REGIONC <- factor(
     data$REGIONC, levels = c("SOUTH", "MIDWEST", "NORTHEAST", "WEST"),
     labels = c("South", "Midwest", "Northeast", "West"))
-  # Flag TEMPHOME = -2 (no heating/thermostat) with a dummy and replace
-  # -2 by the training median so it is not read as -2 degrees F
+  # -2 would be read as -2 degrees F: flag it and use the training median
   data$NO_HEAT_CTRL <- as.numeric(data$TEMPHOME == -2)
   data$TEMPHOME[data$TEMPHOME == -2] <- typical_temp
   data
 }
 
-# Compute the replacement temperature from training rows only
+# Median from training rows only
 typical_temp <- median(train_raw$TEMPHOME[train_raw$TEMPHOME != -2])
 
 train <- prepare_data(train_raw, typical_temp)
 test  <- prepare_data(test_raw,  typical_temp)
 
-# Remove ID from predictors; keep test IDs for the submission file
+# ID is not a predictor; test IDs are kept for the submission
 train$ID <- NULL
 test_id  <- test$ID
 test$ID  <- NULL
 
-# Verify aligned factor levels and zero NAs before modelling
+# Same factor levels in both sets, no missing values
 stopifnot(identical(levels(train$TYPEHUQ), levels(test$TYPEHUQ)),
           identical(levels(train$REGIONC), levels(test$REGIONC)),
           !anyNA(train), !anyNA(test))
@@ -227,20 +225,21 @@ as their correlations are moderate.
 We randomly divide the training data into an 80% **training part** and a
 20% **validation part**. All model fitting, tuning and comparison happen
 on the training part via 10-fold cross-validation, always using the
-**same ten folds**. The validation part is kept completely aside until
-the end to check our chosen model on unseen data.
+**same ten folds**. The validation part is never used to choose between
+models and serves only as a final check, although it was first scored
+for the climate-curves model, before rooms by degree days was added
+(Table 6), and an early exploratory check used all training rows before
+the split was fixed.
 
 ``` r
-# Split training data: 80% for CV fitting/tuning, 20% held untouched
-# until the final validation check
+# 80% for fitting and CV; 20% held out for the final check only
 set.seed(seed)
 n <- nrow(train)
 valid_rows <- sample(n, round(0.2 * n))
 train_part <- train[-valid_rows, ]
 valid_part <- train[valid_rows, ]
 
-# Shared 10-fold CV split: using identical folds removes split noise
-# so models can be compared fold by fold
+# One set of 10 folds for every model, so models are compared fold by fold
 K <- 10
 set.seed(seed)
 fold_id <- sample(rep(1:K, length.out = nrow(train_part)))
@@ -265,16 +264,19 @@ convex, simply squaring a predicted square root under-predicts average
 kWh (the mean of squares exceeds the square of the mean). Adding the
 fitted model’s mean squared residual restores the missing variance term;
 similarly, for `log(KWH)` we multiply `exp(prediction)` by the mean of
-exponentiated residuals:
+exponentiated residuals. The square-root correction follows from
+`E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y))`, and the log correction is Duan’s
+smearing estimator (Duan, N. (1983), *Journal of the American
+Statistical Association*, 78(383), 605–610); neither is covered in the
+course labs:
 
 ``` r
 rmse <- function(observed, predicted) {
   sqrt(mean((observed - predicted)^2))
 }
 
-# Back-transform sqrt(KWH) predictions to kWh. Simply squaring gives a
-# downward bias because E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); adding the
-# fitted model's mean squared residual corrects this bias.
+# Squaring a sqrt(KWH) prediction is biased down, because
+# E[Y] = E[sqrt(Y)]^2 + Var(sqrt(Y)); the mean squared residual adds it back
 sqrt_to_kwh <- function(pred_sqrt, resid_sqrt) {
   pred_sqrt^2 + mean(resid_sqrt^2)
 }
@@ -327,7 +329,9 @@ under-predict such homes. **We keep every row.**
 In the baseline linear regression on raw `KWH`, every predictor
 coefficient is significant at the 1% level except `WINDOWS` (p-value
 0.09), and the largest VIF is 3.7 (`HDD65`), confirming that
-collinearity is not severe.
+collinearity is not severe. Because of the factors, `car::vif()` returns
+generalised VIFs, so we square `GVIF^(1/(2*Df))` to compare them with
+ordinary VIFs.
 
 **Functional forms.** Switching to the square-root scale, we test
 changing one term at a time: coding ordered variables as factors or
@@ -357,8 +361,11 @@ square-root linear model: 10-fold CV RMSE in kWh
 Straight lines per region barely improve on the additive model, showing
 that **curved** regional effects are needed. Natural cubic splines with
 3 degrees of freedom achieve the lowest error, while 4 degrees of
-freedom add no gain. A nested F test strongly supports adding these
-region-specific curves (p-value below 0.001).
+freedom add no gain. The degrees of freedom are a tuning value, set like
+the number of boosting trees by the lowest CV error; the parsimony rule
+of Section 4.6 applies to adding terms and to choosing between model
+families. A nested F test strongly supports adding these region-specific
+curves (p-value below 0.001).
 
 **Dwelling size interacted with climate.** A larger home has more space
 to heat and cool, so the effect of dwelling size should depend on
@@ -408,7 +415,9 @@ transparent.
   that differ by region.
 - **Regression tree.** Pruning by CV selects 80 leaves with an RMSE of
   5,890 kWh, which is much less accurate than the other methods and too
-  deep to read as simple rules.
+  deep to read as simple rules. We prune with `prune.tree(best = ...)`
+  inside our shared folds instead of `cv.tree()`, so the tree is scored
+  on the same folds as all other models.
 - **Random forest.** Out-of-bag error selects 3 predictors per split
   (bagging with all 13, the twelve predictors plus `NO_HEAT_CTRL`, is 61
   kWh worse), reaching a CV RMSE of 5,520 kWh.
@@ -419,7 +428,9 @@ transparent.
 ### 4.6. Comparison and choice
 
 Table 5 summarises the 10-fold CV errors of our main models on the
-shared folds.
+shared folds. These errors are slightly optimistic for all models,
+because specifications and tuning parameters were selected on the same
+folds.
 
 **Table 5:** 10-fold CV RMSE in kWh on shared folds. Differences are
 paired fold by fold against the chosen model
@@ -443,14 +454,14 @@ paired fold by fold against the chosen model
 Rather than picking purely by raw RMSE, we follow a parsimony rule:
 **keep the simpler, interpretable model unless a more complex
 alternative lowers CV RMSE by more than one standard error of the paired
-fold-by-fold difference and by enough to justify the added complexity.**
+fold-by-fold difference and by at least 0.5% of RMSE (about 27 kWh).**
 
 - Region-specific climate curves beat the plain square-root linear model
   by 84 kWh (SE 13), and rooms by degree days saves another 38 kWh
   (SE 12) for two coefficients. Both additions clearly pass the rule.
 - Income by degree days and housing type by region (Section 4.3) meet
   the first condition but not the second, reducing CV RMSE by only 5 and
-  2 kWh.
+  2 kWh, well below the 27 kWh threshold.
 - The best boosting model trails the chosen model by 20 kWh (paired SE
   17 kWh), a gap of about one standard error. No model in Table 5 has a
   lower CV RMSE than the chosen one.
@@ -461,7 +472,7 @@ remaining an ordinary linear regression whose individual effects can be
 read directly, whereas boosting offers only variable-importance rankings
 and average partial-dependence curves.
 
-**Table 6:** Final check on the untouched 20% validation set
+**Table 6:** Final check on the held-out 20% validation set
 
 |  | CV RMSE (training part) | RMSE on validation part |
 |----|---:|---:|
@@ -471,16 +482,19 @@ and average partial-dependence curves.
 | Climate curves + rooms by climate | 5,386 | 5,136 |
 | Boosting, depth 2 | 5,405 | 5,159 |
 
-**Validation and diagnostics.** On the untouched validation part (Table
+**Validation and diagnostics.** On the held-out validation part (Table
 6), the chosen model achieves the lowest error, ahead of both the
 regional-curves model and boosting, and all three clearly outperform the
 plain linear model. Every model records a lower RMSE on the validation
 split than in CV, including the constant mean, because the 20% split
 happens to contain fewer extreme consumers (0 homes above 60,000 kWh,
-against 7 in the training part). The relative comparison is what counts:
-its ranking agrees with cross-validation, although the gaps between the
-top three models are small. On this held-out set, our model explains 42%
-of the variance of `KWH`.
+against 7 in the training part). The gaps between the top three models
+are small: in a paired bootstrap of the validation homes (1,000
+resamples), the 95% interval for the chosen model’s RMSE advantage is
+[-44, 100] kWh over boosting and [-14, 40] kWh over the climate-curves
+model. Both intervals include zero, so validation does not separate the
+top three models; our choice rests on cross-validation and simplicity.
+On this held-out set, our model explains 42% of the variance of `KWH`.
 
 Training residuals show little remaining curvature (Figure 6, left),
 though the upper tail stays heavier than normal, so the very highest
@@ -513,12 +527,18 @@ validation part (right).
 Our final model is a linear regression for `sqrt(KWH)` in which ten
 terms enter linearly, `HDD65` and `CDD65` enter as natural cubic splines
 with 3 degrees of freedom interacted with `REGIONC`, and `TOTROOMS`
-interacts with both degree-day variables (43 coefficients in total). We
-refit it on all 12,947 training households and convert test-set
-predictions back to kWh using the residual-variance correction.
+interacts with both degree-day variables (43 coefficients in total):
+
+    sqrt(KWH) = b0 + x'b + f_region(HDD65) + g_region(CDD65)
+                + c1 * TOTROOMS * HDD65 + c2 * TOTROOMS * CDD65 + error
+
+where `x` holds the ten linear terms and `f_region` and `g_region` are
+the spline curves of each region. We refit it on all 12,947 training
+households and convert test-set predictions back to kWh using the
+residual-variance correction.
 
 ``` r
-# Refit the chosen model on all training households
+# Chosen model refitted on all training households
 final_formula <- sqrt(KWH) ~ TOTSQFT_EN + TOTROOMS + WINDOWS +
   NHSLDMEM + NUMFRIG + TEMPHOME + MONEYPY + EDUCATION + TYPEHUQ +
   NO_HEAT_CTRL + ns(HDD65, 3) * REGIONC + ns(CDD65, 3) * REGIONC +
@@ -526,7 +546,7 @@ final_formula <- sqrt(KWH) ~ TOTSQFT_EN + TOTROOMS + WINDOWS +
 
 final_model <- lm(final_formula, data = train)
 
-# Predict test-set consumption in kWh with the back-transform correction
+# Test-set predictions in kWh
 predict_kwh <- function(new_data) {
   pred_sqrt <- predict(final_model, newdata = new_data)
   as.numeric(sqrt_to_kwh(pred_sqrt, resid(final_model)))
@@ -570,7 +590,8 @@ is negative because it represents the effect of an additional room when
 both degree-day variables are zero; evaluated at the observed degree
 days in our sample, the room-count effect is positive for 97% of homes
 and slightly negative only in parts of the West with very few cooling
-degree days.
+degree days. Table 7 is best read for the direction and significance of
+each effect; Table 8 below gives its size in kWh.
 
 **Interpreting the effects in kWh.** Because coefficients on the
 square-root scale do not translate into constant kWh slopes, we evaluate
@@ -653,6 +674,15 @@ heating fuel and the presence of air conditioning are likely examples.
   differ across regions (Figure 7). A plausible interpretation, though
   outside knowledge that our data cannot verify, is that region reflects
   differences in how homes are heated and cooled.
+
+**Implications.** For an electricity supplier, the model is a
+transparent way to estimate household demand from basic survey data.
+Efficiency programmes would likely save the most among large detached
+and mobile homes in hot regions, where usage and the extra consumption
+of each room are highest, and homes with a second refrigerator are a
+natural group to target, although that effect partly reflects wider
+appliance ownership. Since region matters beyond degree days, regional
+policies should not rely on climate alone.
 
 **Limitations.** Because residuals remain right-skewed, the very largest
 electricity users are still under-predicted; the single back-transform
